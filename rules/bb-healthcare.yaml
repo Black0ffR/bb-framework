@@ -1,0 +1,308 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # HEALTHCARE / MEDTECH / HEALTH IT
+  # Target examples: Epic, Cerner, Philips, Siemens Healthineers,
+  #                  Change Healthcare, Veeva, Zocdoc, GoodRx,
+  #                  Teladoc, MyChart portals, Health insurance portals
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── PHI / PII Exposure ───────────────────────────────────────────
+
+  - id: health-phi-in-url-params
+    pattern-either:
+      - pattern: f"/patient/records?ssn={$SSN}&dob={$DOB}"
+      - pattern: f"/results?patient_id={$PID}&mrn={$MRN}"
+      - pattern: "`/patient?ssn=${ssn}`"
+      - pattern: "`/records?mrn=${mrn}&dob=${dob}`"
+    message: "Patient PHI (SSN/MRN/DOB) placed in URL query string — logged in access logs and browser history [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [healthcare, phi, hipaa, information-disclosure]
+
+  - id: health-phi-written-to-log
+    pattern-either:
+      - pattern: 'logger.info(f"Patient {$PATIENT.ssn} accessed record {$RECORD_ID}")'
+      - pattern: 'logger.debug(f"Diagnosis: {$DIAGNOSIS} for {$PATIENT_NAME} DOB: {$DOB}")'
+      - pattern: "console.log('Patient data:', patient.ssn, patient.mrn)"
+      - pattern: 'print(f"Processing claim for SSN: {$SSN}")'
+    message: "Protected Health Information written to application log — HIPAA audit violation [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [healthcare, phi, hipaa, logging]
+
+  - id: health-full-patient-object-serialized
+    pattern-either:
+      - pattern: return jsonify(Patient.objects.get(id=$ID).__dict__)
+      - pattern: return jsonify(Patient.objects.get(id=$ID).to_dict())
+      - pattern: "res.json(await Patient.findById(req.params.id))"
+    message: "Full patient record serialized without field filtering — SSN, diagnoses, billing data over-exposed [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [healthcare, phi, hipaa, over-exposure]
+
+  # ── IDOR on Medical Records ──────────────────────────────────────
+
+  - id: health-medical-record-idor
+    pattern-either:
+      - pattern: MedicalRecord.objects.get(id=$REQUEST.args.get("record_id"))
+      - pattern: "MedicalRecord.findById(req.params.recordId)"
+      - pattern: "Record.findOne({ mrn: req.query.mrn })"
+    message: "Medical record fetched by user-supplied ID without patient ownership verification — IDOR on PHI [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, idor, phi, hipaa]
+
+  - id: health-lab-result-idor
+    pattern-either:
+      - pattern: LabResult.objects.get(id=$REQUEST.args.get("result_id"))
+      - pattern: "LabResult.findById(req.params.id)"
+    message: "Lab result fetched by ID without verifying the requesting user is the patient or authorized provider [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, idor, lab-result, phi]
+
+  - id: health-prescription-idor
+    pattern-either:
+      - pattern: Prescription.objects.get(id=$REQUEST.args.get("rx_id"))
+      - pattern: "Prescription.findById(req.params.rxId)"
+    message: "Prescription record fetched by ID without patient/provider authorization check [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, idor, prescription, phi]
+
+  # ── FHIR / HL7 API ───────────────────────────────────────────────
+
+  - id: health-fhir-endpoint-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/fhir/Patient/<patient_id>")
+          def get_patient($PATIENT_ID):
+              return fhir_client.read("Patient", $PATIENT_ID)
+      - pattern: "router.get('/fhir/Patient/:id', (req, res) => { fhirClient.read('Patient', req.params.id) })"
+    message: "FHIR endpoint accessible without authentication decorator/middleware [CWE-306]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [healthcare, fhir, authentication, phi]
+
+  - id: health-fhir-bulk-export-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/fhir/$export")
+          def bulk_export():
+      - pattern: "router.get('/fhir/\\$export', (req, res) =>"
+    message: "FHIR bulk export endpoint defined without authentication — exports all patient data [CWE-306]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [healthcare, fhir, bulk-export, phi]
+
+  # ── Unencrypted Storage ──────────────────────────────────────────
+
+  - id: health-phi-unencrypted-file
+    pattern-either:
+      - pattern: |
+          with open($PATH, "w") as f:
+              json.dump($PATIENT_DATA, f)
+      - pattern: |
+          with open($REPORT_PATH, "wb") as f:
+              f.write($PHI_BYTES)
+    message: "Patient data written to file without encryption — HIPAA requires encryption at rest for PHI [CWE-312]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-312"]
+      category: security
+      tags: [healthcare, phi, encryption, hipaa]
+
+  - id: health-phi-sqlite-no-encryption
+    pattern-either:
+      - pattern: conn = sqlite3.connect($DB_PATH)
+      - pattern: engine = create_engine(f"sqlite:///{$DB_FILE}")
+    message: "SQLite database used without encryption — PHI stored in plaintext on disk [CWE-312]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-312"]
+      category: security
+      tags: [healthcare, phi, sqlite, encryption]
+
+  # ── Authentication / Access ──────────────────────────────────────
+
+  - id: health-patient-portal-weak-password-policy
+    pattern-either:
+      - pattern: |
+          if len($PASSWORD) >= 4:
+              create_account($USERNAME, $PASSWORD)
+      - pattern: "if (password.length >= 4) { createAccount(username, password) }"
+    message: "Patient portal password minimum length is 4 characters — NIST 800-63B requires minimum 8 [CWE-521]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-521"]
+      category: security
+      tags: [healthcare, password-policy, authentication]
+
+  - id: health-mfa-bypassable-via-param
+    pattern-either:
+      - pattern: |
+          if $REQUEST.args.get("skip_mfa") == "true":
+              return redirect("/dashboard")
+      - pattern: "if (req.query.bypass_mfa) { return res.redirect('/dashboard') }"
+    message: "MFA step can be skipped via query parameter — authentication control bypass [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [healthcare, mfa, authentication-bypass]
+
+  - id: health-provider-role-from-request
+    pattern-either:
+      - pattern: role = $REQUEST.json().get("role")
+      - pattern: is_provider = $REQUEST.json().get("is_provider")
+      - pattern: "const role = req.body.role"
+      - pattern: "const isProvider = req.body.isProvider"
+    message: "User role or provider status accepted from request body — privilege escalation to provider access [CWE-269]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-269"]
+      category: security
+      tags: [healthcare, privilege-escalation, role]
+
+  # ── Telehealth / Video ───────────────────────────────────────────
+
+  - id: health-telehealth-room-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/visit/<visit_id>")
+          def join_visit($VISIT_ID):
+              return render_template("visit.html", visit_id=$VISIT_ID)
+      - pattern: "router.get('/visit/:visitId', (req, res) => { res.render('visit', { visitId: req.params.visitId }) })"
+    message: "Telehealth visit room accessible by URL ID without authentication — unauthorized parties can join [CWE-306]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [healthcare, telehealth, authentication]
+
+  # ── Medical Device / IoMT ────────────────────────────────────────
+
+  - id: health-device-command-unvalidated
+    pattern-either:
+      - pattern: |
+          command = request.json.get("device_command")
+          send_to_device($DEVICE_ID, command)
+      - pattern: |
+          const command = req.body.command
+          await sendDeviceCommand(deviceId, command)
+    message: "Medical device command sourced from user request without validation — arbitrary device command injection [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [healthcare, iomt, device-command, rce]
+
+  - id: health-device-firmware-no-signature
+    pattern-either:
+      - pattern: |
+          firmware = request.files.get("firmware")
+          flash_device($DEVICE_ID, firmware.read())
+      - pattern: |
+          const firmware = req.file
+          await flashDevice(deviceId, firmware.buffer)
+    message: "Firmware update applied without cryptographic signature verification — arbitrary firmware injection [CWE-345]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [healthcare, iomt, firmware, integrity]
+
+  # ── Audit Logs ───────────────────────────────────────────────────
+
+  - id: health-audit-log-disabled
+    pattern-either:
+      - pattern: |
+          AUDIT_LOGGING = False
+      - pattern: "ENABLE_AUDIT_LOG = false"
+      - pattern: audit_log = None
+    message: "Audit logging disabled — HIPAA requires logging of all PHI access and modifications [CWE-778]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-778"]
+      category: security
+      tags: [healthcare, audit-log, hipaa, compliance]
+
+  - id: health-record-access-not-audited
+    pattern-either:
+      - pattern: |
+          @app.route("/patient/<int:patient_id>/records")
+          def get_records($PATIENT_ID):
+              return MedicalRecord.objects.filter(patient_id=$PATIENT_ID)
+      - pattern: |
+          router.get('/patient/:id/records', async (req, res) => {
+              const records = await MedicalRecord.find({ patientId: req.params.id })
+      - pattern: |
+          def view_record($RECORD_ID):
+              return MedicalRecord.objects.get(id=$RECORD_ID)
+    message: "Patient record accessed without writing an audit log entry — HIPAA access audit requirement [CWE-778]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-778"]
+      category: security
+      tags: [healthcare, audit-log, hipaa]
+
+  # ── Insurance / Billing ──────────────────────────────────────────
+
+  - id: health-insurance-claim-idor
+    pattern-either:
+      - pattern: Claim.objects.get(id=$REQUEST.args.get("claim_id"))
+      - pattern: "Claim.findById(req.params.claimId)"
+    message: "Insurance claim fetched by ID without payer/member authorization — IDOR on billing data [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, billing, idor, phi]
+
+  - id: health-eob-document-idor
+    pattern-either:
+      - pattern: ExplanationOfBenefit.objects.get(id=$REQUEST.args.get("eob_id"))
+      - pattern: "EOB.findById(req.params.eobId)"
+    message: "Explanation of Benefits document fetched by ID without member verification — IDOR on financial PHI [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, eob, idor, phi]

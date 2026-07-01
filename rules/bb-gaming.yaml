@@ -1,0 +1,296 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # GAMING / ENTERTAINMENT
+  # Target examples: EA, Activision/Blizzard, Valve/Steam,
+  #                  Epic Games, Roblox, Riot Games, Ubisoft,
+  #                  Sony PlayStation, Xbox/Microsoft Gaming,
+  #                  Unity, Twitch, Discord
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & API Keys ───────────────────────────────────────────
+
+  - id: gaming-steam-web-api-key
+    pattern-regex: '[0-9A-F]{32}'
+    message: "Possible Steam Web API key pattern (32-char hex) — verify and rotate if confirmed [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: low
+      tags: [gaming, steam, secrets]
+
+  - id: gaming-discord-bot-token
+    pattern-regex: '[MN][A-Za-z0-9]{23}\.[A-Za-z0-9_\-]{6}\.[A-Za-z0-9_\-]{27,}'
+    message: "Discord bot token pattern detected — provides full bot account control [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [gaming, discord, secrets]
+
+  - id: gaming-twitch-client-secret
+    pattern-regex: 'TWITCH_CLIENT_SECRET\s*[=:]\s*["\x27][a-zA-Z0-9]{30}'
+    message: "Twitch OAuth client secret detected — enables token generation for any user [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [gaming, twitch, secrets]
+
+  # ── In-Game Currency / Economy ───────────────────────────────────
+
+  - id: gaming-currency-from-client
+    pattern-either:
+      - pattern: coins = int($REQUEST.json().get("coins"))
+      - pattern: gems = int($REQUEST.json().get("gems"))
+      - pattern: gold = $REQUEST.json().get("gold")
+      - pattern: "const coins = req.body.coins"
+      - pattern: "const currency = parseInt(req.body.currency)"
+    message: "In-game currency amount sourced from client request — never trust client-supplied economy values [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, economy, currency-manipulation]
+
+  - id: gaming-item-price-from-client
+    pattern-either:
+      - pattern: price = $REQUEST.json().get("price")
+      - pattern: "const price = req.body.price"
+      - pattern: "const itemCost = parseFloat(req.body.cost)"
+    message: "Item purchase price taken from client body — server must look up price from catalog, not trust client [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, economy, price-manipulation]
+
+  - id: gaming-currency-add-no-transaction
+    pattern-either:
+      - pattern: |
+          player = Player.objects.get(id=$ID)
+          player.coins += $AMOUNT
+          player.save()
+      - pattern: |
+          const player = await Player.findById(id)
+          player.currency += amount
+          await player.save()
+    message: "Currency addition without atomic DB transaction — race condition allows double-crediting [CWE-362]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [gaming, economy, race-condition]
+
+  # ── Loot Box / Random Rewards ────────────────────────────────────
+
+  - id: gaming-loot-weak-rng
+    pattern-either:
+      - pattern: reward = random.choice($LOOT_TABLE)
+      - pattern: drop_chance = random.random()
+      - pattern: "const reward = lootTable[Math.floor(Math.random() * lootTable.length)]"
+    message: "Loot/reward selection uses non-cryptographic RNG — drop rates may be predictable [CWE-338]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-338"]
+      category: security
+      tags: [gaming, loot, rng, predictable]
+
+  # ── Player Data / IDOR ───────────────────────────────────────────
+
+  - id: gaming-player-stats-idor
+    pattern-either:
+      - pattern: PlayerStats.objects.get(player_id=$REQUEST.args.get("player_id"))
+      - pattern: "PlayerStats.findOne({ playerId: req.params.playerId })"
+    message: "Player stats fetched by user-supplied player_id without session ownership check — IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [gaming, idor, player-data]
+
+  - id: gaming-inventory-idor
+    pattern-either:
+      - pattern: Inventory.objects.get(player_id=$REQUEST.args.get("player_id"))
+      - pattern: "Inventory.find({ playerId: req.query.playerId })"
+    message: "Player inventory fetched by user-supplied ID — IDOR to view/modify other players' items [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [gaming, idor, inventory]
+
+  # ── Leaderboard Manipulation ─────────────────────────────────────
+
+  - id: gaming-score-from-client
+    pattern-either:
+      - pattern: score = int($REQUEST.json().get("score"))
+      - pattern: high_score = $REQUEST.json().get("high_score")
+      - pattern: "const score = req.body.score"
+      - pattern: "const finalScore = parseInt(req.body.finalScore)"
+    message: "Game score submitted directly from client — server must calculate/validate scores independently [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, leaderboard, score-manipulation]
+
+  - id: gaming-leaderboard-no-validation
+    pattern-either:
+      - pattern: |
+          score = request.json.get("score")
+          Leaderboard.objects.create(player_id=$PLAYER_ID, score=score)
+      - pattern: |
+          const { score } = req.body
+          await Leaderboard.create({ playerId, score })
+    message: "Score written to leaderboard from request body without server-side game state validation [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, leaderboard, score-manipulation]
+
+  # ── Matchmaking / Game State ──────────────────────────────────────
+
+  - id: gaming-game-state-client-authoritative
+    pattern-either:
+      - pattern: |
+          game_state = request.json.get("game_state")
+          GameSession.objects.filter(id=$SESSION_ID).update(state=game_state)
+      - pattern: |
+          const gameState = req.body.gameState
+          await GameSession.updateOne({ _id: sessionId }, { state: gameState })
+    message: "Game state accepted from client as authoritative — client-side manipulation of match outcome [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, game-state, cheat]
+
+  - id: gaming-match-result-from-client
+    pattern-either:
+      - pattern: winner = $REQUEST.json().get("winner")
+      - pattern: result = $REQUEST.json().get("match_result")
+      - pattern: "const winner = req.body.winner"
+    message: "Match result submitted from client without server-side verification — match outcome manipulation [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, match-result, cheat]
+
+  # ── Microtransactions / Purchases ────────────────────────────────
+
+  - id: gaming-purchase-no-idempotency
+    pattern-either:
+      - pattern: |
+          @app.route("/purchase", methods=["POST"])
+          def make_purchase():
+              item_id = request.json.get("item_id")
+              deduct_currency($PLAYER_ID, $PRICE)
+              add_item($PLAYER_ID, item_id)
+      - pattern: |
+          router.post('/purchase', async (req, res) => {
+              await deductCurrency(playerId, price)
+              await addItem(playerId, req.body.itemId)
+          })
+    message: "Purchase endpoint has no idempotency key check — duplicate requests can double-charge or double-grant [CWE-362]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [gaming, purchase, race-condition, idempotency]
+
+  - id: gaming-iap-receipt-not-verified
+    pattern-either:
+      - pattern: |
+          receipt = request.json.get("receipt")
+          grant_purchase($PLAYER_ID, $ITEM_ID)
+      - pattern: |
+          const receipt = req.body.receipt
+          await grantPurchase(playerId, itemId)
+    message: "In-app purchase receipt stored without server-side verification with Apple/Google — fake purchases [CWE-345]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [gaming, iap, receipt-validation]
+
+  # ── Account Security ─────────────────────────────────────────────
+
+  - id: gaming-account-ban-idor
+    pattern-either:
+      - pattern: Player.objects.filter(id=$REQUEST.json().get("player_id")).update(banned=False)
+      - pattern: "Player.updateOne({ _id: req.body.playerId }, { banned: false })"
+    message: "Player ban status modified via user-supplied player_id without admin role check — self-unban [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [gaming, ban, idor, admin-bypass]
+
+  - id: gaming-gift-item-no-sender-check
+    pattern-either:
+      - pattern: |
+          recipient = $REQUEST.json().get("recipient_id")
+          item_id = $REQUEST.json().get("item_id")
+          transfer_item($SENDER_PARAM, recipient, item_id)
+      - pattern: |
+          const { recipientId, itemId, senderId } = req.body
+          await transferItem(senderId, recipientId, itemId)
+    message: "Item gift/transfer uses sender ID from request body — player can gift items from other accounts [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [gaming, item-transfer, idor]
+
+  # ── Chat / Communication ─────────────────────────────────────────
+
+  - id: gaming-chat-message-stored-xss
+    pattern-either:
+      - pattern: |
+          message = request.json.get("message")
+          ChatMessage(room_id=$ROOM_ID, content=message).save()
+      - pattern: "await ChatMessage.create({ roomId, content: req.body.message })"
+    message: "Chat message stored without sanitization — stored XSS to all players in room [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [gaming, chat, xss]
+
+  - id: gaming-username-injection
+    pattern-either:
+      - pattern: |
+          username = request.json.get("username")
+          Player.objects.create(username=username)
+      - pattern: "await Player.create({ username: req.body.username })"
+    message: "Username stored without length limit or XSS sanitization — injected in chat, kill feed, leaderboard [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [gaming, username, xss]

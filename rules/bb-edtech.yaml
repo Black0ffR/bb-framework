@@ -1,0 +1,260 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # EDTECH / LEARNING PLATFORMS
+  # Target examples: Coursera, Duolingo, Chegg, Canvas (Instructure),
+  #                  Blackboard, Moodle, Khan Academy, Udemy,
+  #                  Quizlet, Pearson, Google Classroom, Schoology
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & Keys ───────────────────────────────────────────────
+
+  - id: edtech-lti-secret-hardcoded
+    pattern-either:
+      - pattern: LTI_SECRET = "$VALUE"
+      - pattern: lti_consumer_secret = "$VALUE"
+      - pattern: "const ltiSecret = '$VALUE'"
+    message: "LTI consumer secret hardcoded — enables forged LTI launch requests as any user/role [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [edtech, lti, secrets]
+
+  - id: edtech-canvas-api-token
+    pattern-regex: '(CANVAS_API_TOKEN|CANVAS_TOKEN)\s*[=:]\s*["\x27][0-9a-zA-Z~]{60,}'
+    message: "Canvas API token detected — provides access to all course data and user management [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [edtech, canvas, secrets]
+
+  # ── Grade / Assessment Manipulation ─────────────────────────────
+
+  - id: edtech-grade-from-client
+    pattern-either:
+      - pattern: grade = $REQUEST.json().get("grade")
+      - pattern: score = float($REQUEST.json().get("score"))
+      - pattern: "const grade = req.body.grade"
+      - pattern: "const score = parseFloat(req.body.score)"
+    message: "Grade or score sourced from client request body — students can submit arbitrary grades [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [edtech, grade-manipulation, logic-flaw]
+
+  - id: edtech-grade-idor
+    pattern-either:
+      - pattern: Grade.objects.filter(student_id=$REQUEST.args.get("student_id"))
+      - pattern: Grade.objects.get(id=$REQUEST.args.get("grade_id"))
+      - pattern: "Grade.find({ studentId: req.query.studentId })"
+      - pattern: "Grade.findById(req.params.gradeId)"
+    message: "Grade record fetched by user-supplied student/grade ID without role or ownership check — IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [edtech, idor, grade, ferpa]
+
+  - id: edtech-grade-update-no-teacher-check
+    pattern-either:
+      - pattern: |
+          @app.route("/grades/<int:grade_id>", methods=["PUT"])
+          def update_grade($GRADE_ID):
+              Grade.objects.filter(id=$GRADE_ID).update(**$REQUEST.json())
+      - pattern: "router.put('/grades/:id', async (req, res) => { await Grade.updateOne({ _id: req.params.id }, req.body) })"
+    message: "Grade update endpoint without verifying requester has teacher/instructor role [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [edtech, grade-manipulation, authorization]
+
+  # ── Enrollment / Course Access ───────────────────────────────────
+
+  - id: edtech-course-enrollment-bypass
+    pattern-either:
+      - pattern: |
+          course_id = $REQUEST.json().get("course_id")
+          Enrollment(student=$CURRENT_USER, course_id=course_id).save()
+      - pattern: |
+          const { courseId } = req.body
+          await Enrollment.create({ studentId, courseId })
+    message: "Course enrollment without payment or instructor approval check — free access to paid courses [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [edtech, enrollment, payment-bypass]
+
+  - id: edtech-premium-content-no-check
+    pattern-either:
+      - pattern: |
+          @app.route("/courses/<int:course_id>/content")
+          def get_content($COURSE_ID):
+              return Course.objects.get(id=$COURSE_ID).content
+      - pattern: "router.get('/courses/:id/content', async (req, res) => { const course = await Course.findById(req.params.id); res.json(course.content) })"
+    message: "Premium course content returned without checking student enrollment or subscription [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [edtech, premium-content, authorization]
+
+  # ── Assignment / Quiz ────────────────────────────────────────────
+
+  - id: edtech-quiz-answer-exposed
+    pattern-either:
+      - pattern: return jsonify(Quiz.objects.get(id=$ID).to_dict())
+      - pattern: "res.json(await Quiz.findById(req.params.id))"
+    message: "Full quiz object serialized including correct_answer field — answer key exposed to students [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [edtech, quiz, answer-exposure]
+
+  - id: edtech-submission-idor
+    pattern-either:
+      - pattern: Submission.objects.get(id=$REQUEST.args.get("submission_id"))
+      - pattern: "Submission.findById(req.params.submissionId)"
+    message: "Assignment submission fetched by ID without verifying requester is owner or instructor [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [edtech, idor, submission]
+
+  - id: edtech-quiz-time-extension-self
+    pattern-either:
+      - pattern: |
+          QuizAttempt.objects.filter(id=$REQUEST.json().get("attempt_id")).update(
+              time_limit=$REQUEST.json().get("time_limit")
+          )
+      - pattern: |
+          await QuizAttempt.updateOne(
+              { _id: req.body.attemptId },
+              { timeLimit: req.body.timeLimit }
+          )
+    message: "Quiz time limit updated using attempt_id from request — students can extend their own exam time [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [edtech, quiz, time-manipulation]
+
+  # ── Student PII / FERPA ──────────────────────────────────────────
+
+  - id: edtech-student-pii-in-url
+    pattern-either:
+      - pattern: f"/transcript?student_id={$SID}&ssn={$SSN}"
+      - pattern: f"/report-card?name={$NAME}&dob={$DOB}"
+      - pattern: "`/grades?studentId=${studentId}&ssn=${ssn}`"
+    message: "Student PII or SSN placed in URL — FERPA violation, logged in web server and proxy history [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [edtech, ferpa, pii, student]
+
+  - id: edtech-student-record-over-exposure
+    pattern-either:
+      - pattern: return jsonify(Student.objects.get(id=$ID).__dict__)
+      - pattern: "res.json(await Student.findById(req.params.id))"
+    message: "Full student object serialized including SSN, medical, discipline records — FERPA violation [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [edtech, ferpa, pii, over-exposure]
+
+  # ── LTI Authentication ───────────────────────────────────────────
+
+  - id: edtech-lti-no-nonce-check
+    pattern-either:
+      - pattern: |
+          @app.route("/lti/launch", methods=["POST"])
+          def lti_launch():
+              user_id = request.form.get("user_id")
+              role = request.form.get("roles")
+      - pattern: |
+          router.post('/lti/launch', (req, res) => {
+              const userId = req.body.user_id
+              const role = req.body.roles
+    message: "LTI launch handler does not validate OAuth nonce or timestamp — replay attacks for role escalation [CWE-294]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-294"]
+      category: security
+      tags: [edtech, lti, replay-attack, authentication]
+
+  - id: edtech-lti-role-from-request
+    pattern-either:
+      - pattern: |
+          role = request.form.get("roles")
+          if "Instructor" in role:
+              grant_instructor_access($USER_ID)
+      - pattern: |
+          const role = req.body.roles
+          if (role.includes('Instructor')) {
+              grantInstructorAccess(userId)
+          }
+    message: "LTI role claim trusted from request body without signature validation — privilege escalation to instructor [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [edtech, lti, privilege-escalation, role]
+
+  # ── Proctoring / Anti-Cheat ──────────────────────────────────────
+
+  - id: edtech-proctoring-session-idor
+    pattern-either:
+      - pattern: ProctoringSession.objects.get(id=$REQUEST.args.get("session_id"))
+      - pattern: "ProctoringSession.findById(req.params.sessionId)"
+    message: "Proctoring session fetched by user-supplied ID — access to other students' webcam recordings [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [edtech, proctoring, idor, privacy]
+
+  # ── Certificate Generation ───────────────────────────────────────
+
+  - id: edtech-certificate-no-completion-check
+    pattern-either:
+      - pattern: |
+          @app.route("/certificates/generate", methods=["POST"])
+          def generate_cert():
+              course_id = request.json.get("course_id")
+              generate_certificate($CURRENT_USER, course_id)
+      - pattern: |
+          router.post('/certificates/generate', async (req, res) => {
+              await generateCertificate(userId, req.body.courseId)
+          })
+    message: "Certificate generated without verifying course completion status — fake credential generation [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [edtech, certificate, logic-bypass]

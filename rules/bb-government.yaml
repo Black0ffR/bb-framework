@@ -1,0 +1,274 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # GOVERNMENT / PUBLIC SECTOR
+  # Target examples: DoD (Hack the Pentagon), CISA, GSA,
+  #                  State/local government portals, USPS,
+  #                  IRS e-file systems, DMV portals,
+  #                  HHS, VA, courts, public utilities
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── PII / SSN / Sensitive Data ───────────────────────────────────
+
+  - id: gov-ssn-in-url
+    pattern-either:
+      - pattern: f"/citizen/records?ssn={$SSN}"
+      - pattern: f"/benefits?tin={$TIN}&ssn={$SSN}"
+      - pattern: "`/account?ssn=${ssn}`"
+    message: "Social Security Number placed in URL query string — logged in server access logs, FISMA violation [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [government, pii, ssn, fisma]
+
+  - id: gov-ssn-in-log
+    pattern-either:
+      - pattern: 'logger.info(f"Processing citizen SSN: {$SSN}")'
+      - pattern: 'logger.debug(f"Tax ID: {$TIN} record lookup")'
+      - pattern: "console.log('SSN:', ssn)"
+      - pattern: 'print(f"Citizen: {$NAME} SSN: {$SSN}")'
+    message: "SSN or TIN written to application log — FISMA and Privacy Act violation [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [government, pii, ssn, logging, fisma]
+
+  - id: gov-citizen-record-idor
+    pattern-either:
+      - pattern: CitizenRecord.objects.get(id=$REQUEST.args.get("record_id"))
+      - pattern: BenefitsRecord.objects.get(ssn=$REQUEST.args.get("ssn"))
+      - pattern: "CitizenRecord.findById(req.params.recordId)"
+    message: "Government record fetched by user-supplied identifier without identity verification — IDOR on citizen data [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [government, idor, citizen-data, pii]
+
+  # ── Authentication ───────────────────────────────────────────────
+
+  - id: gov-admin-panel-no-mfa
+    pattern-either:
+      - pattern: |
+          @app.route("/admin/dashboard")
+          @login_required
+          def admin_dashboard():
+              return render_template("admin.html")
+      - pattern: "router.get('/admin/dashboard', isAuthenticated, (req, res) => { res.render('admin') })"
+    message: "Admin panel protected only by login_required — government systems require MFA per NIST 800-63B [CWE-308]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-308"]
+      category: security
+      tags: [government, admin, mfa, nist]
+
+  - id: gov-default-admin-credentials
+    pattern-either:
+      - pattern: ADMIN_PASSWORD = "admin"
+      - pattern: ADMIN_PASSWORD = "password"
+      - pattern: ADMIN_PASSWORD = "changeme"
+      - pattern: "const adminPassword = 'admin123'"
+    message: "Default or weak admin password in source — easily guessable credential [CWE-521]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-521"]
+      category: security
+      tags: [government, default-credentials, authentication]
+
+  - id: gov-session-no-secure-flag
+    pattern-either:
+      - pattern: SESSION_COOKIE_SECURE = False
+      - pattern: app.config["SESSION_COOKIE_SECURE"] = False
+      - pattern: "secure: false"
+    message: "Session cookie 'Secure' flag disabled — transmits session tokens over HTTP, session hijack risk [CWE-614]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-614"]
+      category: security
+      tags: [government, session, cookie, https]
+
+  # ── SQL Injection ────────────────────────────────────────────────
+
+  - id: gov-efiling-sql-injection
+    pattern-either:
+      - pattern: |
+          $CUR.execute("SELECT * FROM tax_records WHERE tin='" + $TIN + "'")
+      - pattern: |
+          $CUR.execute(f"SELECT * FROM benefits WHERE ssn='{$SSN}'")
+      - pattern: |
+          db.raw(`SELECT * FROM filings WHERE id=${req.query.id}`)
+    message: "E-filing SQL query built with string concatenation — SQL injection on citizen financial records [CWE-89]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-89"]
+      category: security
+      tags: [government, sqli, efiling]
+
+  - id: gov-public-records-search-sqli
+    pattern-either:
+      - pattern: |
+          query = "SELECT * FROM public_records WHERE name LIKE '%" + $SEARCH + "%'"
+          $CUR.execute(query)
+      - pattern: |
+          db.raw(`SELECT * FROM records WHERE name LIKE '%${req.query.q}%'`)
+    message: "Public records search uses string concatenation — SQL injection on government database [CWE-89]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-89"]
+      category: security
+      tags: [government, sqli, public-records]
+
+  # ── CSRF ─────────────────────────────────────────────────────────
+
+  - id: gov-sensitive-form-no-csrf
+    pattern-either:
+      - pattern: |
+          @app.route("/benefits/apply", methods=["POST"])
+          def apply_benefits():
+              data = request.form
+      - pattern: |
+          @app.route("/dmv/renew", methods=["POST"])
+          def renew_license():
+      - pattern: "router.post('/tax/file', (req, res) => {"
+    message: "Government form submission endpoint without CSRF token validation — cross-site request forgery [CWE-352]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-352"]
+      category: security
+      tags: [government, csrf, form]
+
+  # ── XML / Document Processing ────────────────────────────────────
+
+  - id: gov-xml-efiling-xxe
+    pattern-either:
+      - pattern: |
+          xml_data = request.data
+          tree = etree.fromstring(xml_data)
+      - pattern: |
+          xml_data = request.data
+          doc = lxml.etree.parse(xml_data)
+    message: "E-filing XML parsed without disabling external entity resolution — XXE on government backend [CWE-611]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-611"]
+      category: security
+      tags: [government, xxe, efiling, xml]
+
+  - id: gov-pdf-generation-ssrf
+    pattern-either:
+      - pattern: |
+          url = request.json.get("url")
+          pdf = generate_pdf_from_url(url)
+      - pattern: |
+          const url = req.body.url
+          const pdf = await generatePdfFromUrl(url)
+    message: "PDF generation from user-supplied URL — SSRF via headless browser to internal government services [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [government, ssrf, pdf-generation]
+
+  # ── Public Data API Abuse ────────────────────────────────────────
+
+  - id: gov-bulk-citizen-data-no-pagination
+    pattern-either:
+      - pattern: return jsonify(list(CitizenRecord.objects.all().values()))
+      - pattern: "res.json(await CitizenRecord.find({}))"
+    message: "Citizen records endpoint returns unbounded results — mass data exfiltration in single request [CWE-400]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-400"]
+      category: security
+      tags: [government, mass-export, pagination]
+
+  - id: gov-internal-api-exposed
+    pattern-either:
+      - pattern: 'app.run(host="0.0.0.0", port=$PORT, debug=True)'
+      - pattern: 'server.listen($PORT, "0.0.0.0")'
+    message: "Service bound to all interfaces with debug mode — internal API exposed on public interface [CWE-668]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-668"]
+      category: security
+      tags: [government, debug, misconfiguration]
+
+  # ── Document / File Access ───────────────────────────────────────
+
+  - id: gov-document-path-traversal
+    pattern-either:
+      - pattern: |
+          filename = request.args.get("document")
+          return send_file(os.path.join(DOCS_DIR, filename))
+      - pattern: |
+          const filename = req.query.document
+          res.sendFile(path.join(docsDir, filename))
+    message: "Government document served using user-supplied filename — path traversal to sensitive files [CWE-22]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-22"]
+      category: security
+      tags: [government, path-traversal, document]
+
+  - id: gov-classified-file-no-access-check
+    pattern-either:
+      - pattern: |
+          @app.route("/documents/<doc_id>")
+          def download_document($DOC_ID):
+              doc = Document.objects.get(id=$DOC_ID)
+              return send_file(doc.path)
+      - pattern: |
+          router.get('/documents/:id', async (req, res) => {
+              const doc = await Document.findById(req.params.id)
+              res.sendFile(doc.path)
+          })
+    message: "Government document served by ID without clearance/role verification [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [government, document, authorization]
+
+  # ── Command / Infrastructure ─────────────────────────────────────
+
+  - id: gov-admin-command-injection
+    pattern-either:
+      - pattern: os.system(f"process_application {$REQUEST.args.get('app_id')}")
+      - pattern: subprocess.run(f"run-batch {$REQUEST.json().get('job')}", shell=True)
+      - pattern: "exec(`process-claim ${req.body.claimId}`)"
+    message: "System command constructed with user input — RCE on government infrastructure [CWE-78]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-78"]
+      category: security
+      tags: [government, command-injection, rce]
+
+  - id: gov-voting-record-idor
+    pattern-either:
+      - pattern: VoterRecord.objects.get(id=$REQUEST.args.get("voter_id"))
+      - pattern: "VoterRecord.findOne({ voterId: req.query.voterId })"
+    message: "Voter record fetched by user-supplied voter_id without authentication — voter data exposure [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [government, voter-data, idor, pii]

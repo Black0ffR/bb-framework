@@ -1,0 +1,285 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # CRYPTOCURRENCY / WEB3 / DeFi
+  # Target examples: Coinbase, Binance, Kraken, OpenSea,
+  #                  Uniswap, Aave, Compound, MetaMask,
+  #                  Polygon, Chainlink, Alchemy, Infura
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & Keys ───────────────────────────────────────────────
+
+  - id: crypto-private-key-hex
+    pattern-regex: '(private_?key|PRIVATE_?KEY|priv_?key)\s*[=:]\s*["\x27][0-9a-fA-F]{64}["\x27]'
+    message: "Ethereum/crypto private key (64 hex chars) detected in source — rotate wallet immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [crypto, private-key, secrets]
+
+  - id: crypto-mnemonic-phrase
+    pattern-regex: '(mnemonic|seed_phrase|MNEMONIC|SEED_PHRASE)\s*[=:]\s*["\x27][a-z]+ [a-z]+ [a-z]+'
+    message: "BIP39 mnemonic seed phrase detected — provides full wallet recovery access [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [crypto, mnemonic, wallet, secrets]
+
+  - id: crypto-infura-project-secret
+    pattern-regex: 'INFURA_PROJECT_SECRET\s*[=:]\s*["\x27][0-9a-f]{32}'
+    message: "Infura project secret detected — provides full API access to Ethereum node [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [crypto, infura, secrets]
+
+  - id: crypto-alchemy-api-key
+    pattern-regex: 'ALCHEMY_API_KEY\s*[=:]\s*["\x27][a-zA-Z0-9_\-]{30,}'
+    message: "Alchemy API key detected — enables blockchain queries and potentially write operations [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [crypto, alchemy, secrets]
+
+  # ── Wallet / Key Management ──────────────────────────────────────
+
+  - id: crypto-private-key-from-env-logged
+    pattern-either:
+      - pattern: 'logger.info(f"Using wallet key: {os.environ.get(''PRIVATE_KEY'')}")'
+      - pattern: "console.log('Private key:', process.env.PRIVATE_KEY)"
+      - pattern: 'print(f"Wallet: {$PRIVATE_KEY}")'
+    message: "Private key or wallet credential written to logs — visible in CI/CD and log aggregators [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [crypto, private-key, logging]
+
+  - id: crypto-private-key-in-config-file
+    pattern-either:
+      - pattern: PRIVATE_KEY = "$VALUE"
+      - pattern: "privateKey: '$VALUE'"
+      - pattern: wallet_private_key = "$VALUE"
+    message: "Private key hardcoded in configuration — use hardware security module or environment secrets [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [crypto, private-key, hardcoded]
+
+  # ── Exchange / Trading API ───────────────────────────────────────
+
+  - id: crypto-exchange-amount-from-client
+    pattern-either:
+      - pattern: trade_amount = $REQUEST.json().get("amount")
+      - pattern: withdrawal_amount = float($REQUEST.json().get("amount"))
+      - pattern: "const amount = parseFloat(req.body.amount)"
+    message: "Trade or withdrawal amount sourced from client request without server-side validation [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [crypto, exchange, amount-manipulation]
+
+  - id: crypto-withdrawal-no-idempotency
+    pattern-either:
+      - pattern: |
+          @app.route("/withdraw", methods=["POST"])
+          def withdraw():
+              amount = request.json.get("amount")
+              address = request.json.get("address")
+              process_withdrawal($USER_ID, amount, address)
+      - pattern: |
+          router.post('/withdraw', async (req, res) => {
+              const { amount, address } = req.body
+              await processWithdrawal(userId, amount, address)
+          })
+    message: "Withdrawal endpoint has no idempotency check — duplicate requests cause double-spend [CWE-362]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [crypto, withdrawal, double-spend, race-condition]
+
+  - id: crypto-balance-race-condition
+    pattern-either:
+      - pattern: |
+          user = User.objects.get(id=$ID)
+          if user.balance >= $AMOUNT:
+              user.balance -= $AMOUNT
+              process_trade($AMOUNT)
+              user.save()
+      - pattern: |
+          const user = await User.findById(id)
+          if (user.balance >= amount) {
+              user.balance -= amount
+              await processTrade(amount)
+              await user.save()
+          }
+    message: "Balance check and deduction not atomic — concurrent requests allow negative balance exploitation [CWE-362]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [crypto, balance, race-condition, double-spend]
+
+  - id: crypto-address-not-validated
+    pattern-either:
+      - pattern: |
+          address = request.json.get("withdrawal_address")
+          send_crypto($AMOUNT, address)
+      - pattern: |
+          const address = req.body.address
+          await sendCrypto(amount, address)
+    message: "Withdrawal address used without format/checksum validation — typosquatting or injection risk [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [crypto, withdrawal-address, validation]
+
+  # ── NFT / Token ──────────────────────────────────────────────────
+
+  - id: crypto-nft-owner-not-verified
+    pattern-either:
+      - pattern: |
+          token_id = request.json.get("token_id")
+          transfer_nft($TOKEN_ID, $TO_ADDRESS)
+      - pattern: |
+          const tokenId = req.body.tokenId
+          await transferNFT(tokenId, toAddress)
+    message: "NFT transfer initiated without verifying caller owns the token — unauthorized transfer [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [crypto, nft, ownership, authorization]
+
+  - id: crypto-token-metadata-ssrf
+    pattern-either:
+      - pattern: |
+          metadata_url = token.tokenURI
+          response = requests.get(metadata_url)
+      - pattern: |
+          const metadataUrl = token.tokenURI
+          const response = await fetch(metadataUrl)
+    message: "NFT tokenURI fetched server-side without SSRF validation — internal service exposure [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [crypto, nft, ssrf, metadata]
+
+  # ── Smart Contract Interaction ───────────────────────────────────
+
+  - id: crypto-contract-address-from-user
+    pattern-either:
+      - pattern: contract_address = $REQUEST.json().get("contract_address")
+      - pattern: "const contractAddress = req.body.contractAddress"
+    message: "Smart contract address sourced from user input — interaction with malicious contracts [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [crypto, smart-contract, address-manipulation]
+
+  - id: crypto-abi-from-user-input
+    pattern-either:
+      - pattern: abi = json.loads($REQUEST.json().get("abi"))
+      - pattern: "const abi = JSON.parse(req.body.abi)"
+    message: "Contract ABI supplied by user — arbitrary function calls on behalf of application wallet [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [crypto, smart-contract, abi, arbitrary-call]
+
+  # ── Oracle / Price Feed ──────────────────────────────────────────
+
+  - id: crypto-price-single-oracle
+    pattern-either:
+      - pattern: price = get_price_from_oracle($ORACLE_ADDRESS)
+      - pattern: "const price = await oracle.getLatestPrice()"
+    message: "Price sourced from single oracle without multi-source aggregation — oracle manipulation risk [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [crypto, oracle, price-manipulation, defi]
+
+  # ── KYC / AML ────────────────────────────────────────────────────
+
+  - id: crypto-kyc-status-from-client
+    pattern-either:
+      - pattern: kyc_verified = $REQUEST.json().get("kyc_verified")
+      - pattern: is_verified = $REQUEST.json().get("is_verified")
+      - pattern: "const kycVerified = req.body.kycVerified"
+    message: "KYC verification status sourced from client request — bypasses identity verification requirement [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [crypto, kyc, auth-bypass, compliance]
+
+  - id: crypto-transaction-history-idor
+    pattern-either:
+      - pattern: Transaction.objects.filter(user_id=$REQUEST.args.get("user_id"))
+      - pattern: "Transaction.find({ userId: req.query.userId })"
+    message: "Transaction history fetched by user-supplied user_id without session verification — IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [crypto, idor, transaction-history]
+
+  # ── Infrastructure ───────────────────────────────────────────────
+
+  - id: crypto-node-rpc-exposed-publicly
+    pattern-either:
+      - pattern: 'app.run(host="0.0.0.0", port=8545)'
+      - pattern: 'server.listen(8545, "0.0.0.0")'
+      - pattern: 'RPC_HOST = "0.0.0.0"'
+    message: "Ethereum JSON-RPC (port 8545) bound to all interfaces — node management API publicly accessible [CWE-668]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-668"]
+      category: security
+      tags: [crypto, ethereum, rpc, misconfiguration]
+
+  - id: crypto-cors-allows-any-origin-rpc
+    pattern-either:
+      - pattern: CORS($APP, origins="*", supports_credentials=True)
+      - pattern: "cors({ origin: '*', credentials: true })"
+    message: "CORS wildcard with credentials=true — any website can make credentialed requests to this API [CWE-346]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-346"]
+      category: security
+      tags: [crypto, cors, credentials]

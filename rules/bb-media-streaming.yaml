@@ -1,0 +1,247 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # MEDIA / STREAMING / ENTERTAINMENT
+  # Target examples: Netflix, Spotify, Disney+, HBO Max,
+  #                  Apple TV+, Amazon Prime Video, Hulu,
+  #                  SoundCloud, Deezer, Tidal, YouTube Music,
+  #                  iHeartRadio, Pandora
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & API Keys ───────────────────────────────────────────
+
+  - id: media-spotify-client-secret
+    pattern-regex: 'SPOTIFY_CLIENT_SECRET\s*[=:]\s*["\x27][0-9a-f]{32}'
+    message: "Spotify OAuth client secret detected — enables token generation and API calls [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [media, spotify, secrets]
+
+  - id: media-youtube-api-key
+    pattern-regex: 'AIza[0-9A-Za-z_\-]{35}'
+    message: "Google/YouTube API key detected — enables quota exhaustion and data access [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [media, youtube, google, secrets]
+
+  - id: media-cdn-signing-key
+    pattern-either:
+      - pattern: CDN_SIGNING_KEY = "$VALUE"
+      - pattern: CLOUDFRONT_PRIVATE_KEY = "$VALUE"
+      - pattern: "const cdnSigningKey = '$VALUE'"
+    message: "CDN signing key hardcoded — enables generation of unlimited valid signed media URLs [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [media, cdn, signing-key, secrets]
+
+  # ── Subscription / Paywall Bypass ────────────────────────────────
+
+  - id: media-subscription-tier-from-client
+    pattern-either:
+      - pattern: tier = $REQUEST.json().get("subscription_tier")
+      - pattern: plan = $REQUEST.json().get("plan")
+      - pattern: "const tier = req.body.subscriptionTier"
+      - pattern: "const plan = req.body.plan"
+    message: "Subscription tier or plan sourced from client request — free users can claim premium access [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [media, subscription, paywall-bypass]
+
+  - id: media-premium-content-no-entitlement
+    pattern-either:
+      - pattern: |
+          @app.route("/content/<content_id>")
+          def stream_content($CONTENT_ID):
+              return get_stream_url($CONTENT_ID)
+      - pattern: "router.get('/content/:id', async (req, res) => { const url = await getStreamUrl(req.params.id); res.json({ url }) })"
+    message: "Content stream URL returned without verifying user subscription or entitlement [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [media, paywall, entitlement, authorization]
+
+  - id: media-drm-token-no-expiry
+    pattern-either:
+      - pattern: drm_token = generate_drm_token($CONTENT_ID)
+      - pattern: "const drmToken = generateDrmToken(contentId)"
+    message: "DRM token generated without expiry parameter — token valid indefinitely after subscription cancellation [CWE-613]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-613"]
+      category: security
+      tags: [media, drm, token-expiry]
+
+  # ── Geo-Restriction Bypass ───────────────────────────────────────
+
+  - id: media-geo-check-from-header
+    pattern-either:
+      - pattern: country = $REQUEST.headers.get("X-Country-Code")
+      - pattern: region = $REQUEST.headers.get("CF-IPCountry")
+      - pattern: "const country = req.headers['x-country-code']"
+      - pattern: "const geoCountry = req.headers['cf-ipcountry']"
+    message: "Geo-restriction check relies on user-supplied or CDN header — header spoofing bypasses region locks [CWE-290]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-290"]
+      category: security
+      tags: [media, geo-restriction, header-injection]
+
+  - id: media-geo-from-query-param
+    pattern-either:
+      - pattern: country = $REQUEST.args.get("country")
+      - pattern: region = $REQUEST.args.get("region")
+      - pattern: "const country = req.query.country"
+    message: "Geographic restriction enforced using user-supplied query parameter — trivially bypassed [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [media, geo-restriction, bypass]
+
+  # ── Content / Media IDOR ─────────────────────────────────────────
+
+  - id: media-private-content-idor
+    pattern-either:
+      - pattern: Content.objects.get(id=$REQUEST.args.get("content_id"))
+      - pattern: "Content.findById(req.params.contentId)"
+      - pattern: Media.objects.get(id=$REQUEST.args.get("media_id"))
+    message: "Media content fetched by user-supplied ID without license or visibility check — IDOR on private content [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [media, idor, content]
+
+  - id: media-user-watchlist-idor
+    pattern-either:
+      - pattern: Watchlist.objects.filter(user_id=$REQUEST.args.get("user_id"))
+      - pattern: "Watchlist.find({ userId: req.query.userId })"
+    message: "Watchlist fetched by user-supplied user_id — exposes other users' viewing history [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [media, idor, watchlist, privacy]
+
+  # ── Signed URL / Token Abuse ─────────────────────────────────────
+
+  - id: media-signed-url-long-expiry
+    pattern-either:
+      - pattern: expires = int(time.time()) + 86400 * 30
+      - pattern: expiry = datetime.now() + timedelta(days=30)
+      - pattern: "const expires = Math.floor(Date.now() / 1000) + 86400 * 30"
+    message: "Signed media URL with 30-day expiry — leaked URL grants month-long access to premium content [CWE-732]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-732"]
+      category: security
+      tags: [media, signed-url, token-expiry]
+
+  - id: media-presigned-url-user-controlled-key
+    pattern-either:
+      - pattern: 's3.generate_presigned_url("get_object", Params={"Bucket": $BUCKET, "Key": $REQUEST.args.get("key")})'
+      - pattern: "s3.getSignedUrl('getObject', { Bucket, Key: req.query.key })"
+    message: "Pre-signed media URL generated with user-controlled S3 key — path traversal to other media assets [CWE-22]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-22"]
+      category: security
+      tags: [media, s3, presigned-url, path-traversal]
+
+  # ── Recommendation / Personalization ────────────────────────────
+
+  - id: media-viewing-history-idor
+    pattern-either:
+      - pattern: ViewingHistory.objects.filter(user_id=$REQUEST.args.get("user_id"))
+      - pattern: "ViewingHistory.find({ userId: req.query.userId })"
+    message: "Viewing history fetched by user-supplied user_id — exposes private consumption habits [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [media, idor, viewing-history, privacy]
+
+  # ── Upload / Creator Tools ───────────────────────────────────────
+
+  - id: media-upload-no-content-type-validation
+    pattern-either:
+      - pattern: |
+          file = request.files.get("media")
+          file.save(os.path.join(MEDIA_DIR, file.filename))
+      - pattern: |
+          const file = req.file
+          fs.writeFileSync(path.join(mediaDir, file.originalname), file.buffer)
+    message: "Media file uploaded using original filename without MIME/extension validation [CWE-434]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-434"]
+      category: security
+      tags: [media, file-upload, webshell]
+
+  - id: media-creator-revenue-from-client
+    pattern-either:
+      - pattern: payout = float($REQUEST.json().get("amount"))
+      - pattern: revenue_share = $REQUEST.json().get("revenue_share")
+      - pattern: "const payout = parseFloat(req.body.amount)"
+    message: "Creator payout or revenue share amount sourced from client — financial manipulation [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [media, creator, payout, logic-flaw]
+
+  # ── Comment / Review System ──────────────────────────────────────
+
+  - id: media-review-stored-xss
+    pattern-either:
+      - pattern: |
+          review = request.json.get("review")
+          ContentReview(content_id=$CONTENT_ID, text=review).save()
+      - pattern: "await ContentReview.create({ contentId, text: req.body.review })"
+    message: "Content review/comment stored without sanitization — stored XSS to all users viewing content [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [media, xss, review]
+
+  # ── Account / Profile ────────────────────────────────────────────
+
+  - id: media-profile-scraping-mass-query
+    pattern-either:
+      - pattern: return jsonify(list(User.objects.all().values("username", "email", "country")))
+      - pattern: "res.json(await User.find({}).select('username email country'))"
+    message: "User profile endpoint returns bulk unfiltered results — mass PII scraping vector [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [media, pii, mass-scraping]

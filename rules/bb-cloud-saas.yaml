@@ -1,0 +1,364 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # CLOUD / SAAS / ENTERPRISE
+  # Target examples: Salesforce, ServiceNow, Atlassian, Okta,
+  #                  Workday, HubSpot, Zendesk, Monday.com,
+  #                  Twilio, SendGrid, Datadog, PagerDuty
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & Tokens ─────────────────────────────────────────────
+
+  - id: cloud-twilio-auth-token
+    pattern-regex: 'AC[a-f0-9]{32}|SK[a-f0-9]{32}'
+    message: "Twilio Account SID or API key pattern detected — rotate credentials immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, ruby, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, twilio, secrets]
+
+  - id: cloud-sendgrid-api-key
+    pattern-regex: 'SG\.[0-9A-Za-z_\-]{22}\.[0-9A-Za-z_\-]{43}'
+    message: "SendGrid API key detected — rotate immediately, key allows sending as your domain [CWE-798]"
+    languages: [python, javascript, typescript, go, ruby, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, sendgrid, secrets]
+
+  - id: cloud-slack-webhook-url
+    pattern-regex: 'https://hooks\.slack\.com/services/T[A-Z0-9]+/B[A-Z0-9]+/[a-zA-Z0-9]+'
+    message: "Slack incoming webhook URL exposed — can be used to post messages as your workspace [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, slack, secrets]
+
+  - id: cloud-okta-api-token
+    pattern-regex: 'SSWS[0-9a-zA-Z_\-]{40,}'
+    message: "Okta API token (SSWS) detected — provides full Okta org admin access [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, okta, secrets, identity]
+
+  - id: cloud-datadog-api-key
+    pattern-regex: '["\x27](?:DD_API_KEY|DATADOG_API_KEY)["\x27]?\s*[:=]\s*["\x27][0-9a-f]{32}["\x27]'
+    message: "Datadog API key detected — enables metric submission and dashboard access [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, datadog, secrets, monitoring]
+
+  - id: cloud-gcp-service-account-key
+    pattern-regex: '"type":\s*"service_account"'
+    message: "GCP service account key JSON pattern detected — provides persistent cloud access [CWE-798]"
+    languages: [json, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, gcp, service-account, secrets]
+
+  - id: cloud-azure-client-secret
+    pattern-regex: 'AZURE_CLIENT_SECRET\s*[=:]\s*["\x27][^"\x27]{30,}'
+    message: "Azure service principal client secret detected — rotate in Azure AD immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, bash, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [cloud, azure, secrets]
+
+  # ── Tenant Isolation / Multi-Tenancy ────────────────────────────
+
+  - id: cloud-tenant-id-from-request
+    pattern-either:
+      - pattern: tenant_id = $REQUEST.args.get("tenant_id")
+      - pattern: tenant_id = $REQUEST.json().get("tenant_id")
+      - pattern: "const tenantId = req.query.tenantId"
+      - pattern: "const tenantId = req.body.tenantId"
+    message: "Tenant ID sourced from user-supplied request parameter — tenant isolation bypass possible [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [cloud, multi-tenant, idor]
+
+  - id: cloud-cross-tenant-data-query
+    pattern-either:
+      - pattern: Record.objects.filter(type=$TYPE).values()
+      - pattern: "Record.find({ type: recordType })"
+    message: "Database query missing tenant_id filter — may return records across tenants [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [cloud, multi-tenant, data-leak]
+
+  - id: cloud-org-id-header-trusted
+    pattern-either:
+      - pattern: org_id = $REQUEST.headers.get("X-Org-Id")
+      - pattern: "const orgId = req.headers['x-org-id']"
+      - pattern: "const orgId = req.header('X-Organization-Id')"
+    message: "Organization ID taken from untrusted request header — tenant spoofing via header manipulation [CWE-290]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-290"]
+      category: security
+      tags: [cloud, multi-tenant, header-injection]
+
+  # ── API Security ─────────────────────────────────────────────────
+
+  - id: cloud-api-key-no-scope-check
+    pattern-either:
+      - pattern: |
+          api_key = request.headers.get("X-API-Key")
+          if ApiKey.objects.filter(key=api_key).exists():
+              return process_request()
+      - pattern: |
+          const apiKey = req.headers['x-api-key']
+          const valid = await ApiKey.findOne({ key: apiKey })
+          if (valid) next()
+    message: "API key validated for existence only — no scope or permission check before proceeding [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [cloud, api-key, authorization]
+
+  - id: cloud-internal-api-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/internal/admin/users")
+          def internal_users():
+      - pattern: "router.get('/internal/metrics', (req, res) =>"
+      - pattern: "app.get('/internal/health-extended', (req, res) =>"
+    message: "Internal API endpoint defined without authentication — accessible if network perimeter is bypassed [CWE-306]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [cloud, internal-api, authentication]
+
+  - id: cloud-bulk-api-no-pagination-limit
+    pattern-either:
+      - pattern: return jsonify(list(Record.objects.all().values()))
+      - pattern: "res.json(await Record.find({}))"
+      - pattern: return jsonify(list(User.objects.filter(**$FILTERS).values()))
+    message: "API returns unbounded collection — DoS and mass data exfiltration via single request [CWE-400]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-400"]
+      category: security
+      tags: [cloud, api, dos, mass-export]
+
+  # ── SSRF / Metadata ──────────────────────────────────────────────
+
+  - id: cloud-aws-metadata-ssrf-risk
+    pattern-either:
+      - pattern: requests.get($REQUEST.args.get("url"))
+      - pattern: requests.get($REQUEST.json().get("webhook_url"))
+      - pattern: "fetch(req.body.url)"
+      - pattern: "axios.get(req.query.url)"
+    message: "HTTP request to user-supplied URL — SSRF can reach AWS/GCP/Azure metadata at 169.254.169.254 [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [cloud, ssrf, metadata-service]
+
+  - id: cloud-webhook-url-no-blocklist
+    pattern-either:
+      - pattern: |
+          webhook_url = $REQUEST.json().get("webhook_url")
+          requests.post(webhook_url, json=$DATA)
+      - pattern: |
+          const webhookUrl = req.body.webhookUrl
+          await fetch(webhookUrl, { method: 'POST', body: JSON.stringify(data) })
+    message: "Webhook URL from user request without IP/domain blocklist — SSRF to internal services [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [cloud, webhook, ssrf]
+
+  # ── S3 / Object Storage ──────────────────────────────────────────
+
+  - id: cloud-s3-bucket-acl-public
+    pattern-either:
+      - pattern: s3.put_bucket_acl(Bucket=$BUCKET, ACL="public-read")
+      - pattern: s3.put_bucket_acl(Bucket=$BUCKET, ACL="public-read-write")
+      - pattern: "s3.putBucketAcl({ Bucket: bucketName, ACL: 'public-read' })"
+    message: "S3 bucket ACL set to public-read or public-read-write — bucket contents world-readable [CWE-732]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-732"]
+      category: security
+      tags: [cloud, s3, misconfiguration]
+
+  - id: cloud-s3-presigned-url-long-expiry
+    pattern-either:
+      - pattern: s3.generate_presigned_url($OP, ExpiresIn=86400)
+      - pattern: s3.generate_presigned_url($OP, ExpiresIn=604800)
+      - pattern: "s3.getSignedUrl('getObject', { Bucket, Key, Expires: 604800 })"
+    message: "Pre-signed S3 URL with very long expiry (24h+) — leaked URL gives prolonged access to object [CWE-732]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-732"]
+      category: security
+      tags: [cloud, s3, presigned-url]
+
+  - id: cloud-s3-user-controlled-key
+    pattern-either:
+      - pattern: s3.get_object(Bucket=$BUCKET, Key=$REQUEST.args.get("key"))
+      - pattern: s3.get_object(Bucket=$BUCKET, Key=$REQUEST.json().get("filename"))
+      - pattern: "s3.getObject({ Bucket, Key: req.query.key })"
+    message: "S3 object key taken from user input — path traversal may expose unintended objects [CWE-22]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-22"]
+      category: security
+      tags: [cloud, s3, path-traversal]
+
+  # ── IAM / Permissions ────────────────────────────────────────────
+
+  - id: cloud-iam-wildcard-action
+    pattern-regex: '"Action":\s*"\*"'
+    message: "IAM policy grants wildcard Action (*) — overly permissive, follows least-privilege principle [CWE-732]"
+    languages: [json, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-732"]
+      category: security
+      tags: [cloud, iam, misconfiguration]
+
+  - id: cloud-iam-wildcard-resource
+    pattern-regex: '"Resource":\s*"\*"'
+    message: "IAM policy grants access to all Resources (*) — scope should be limited to specific ARNs [CWE-732]"
+    languages: [json, generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-732"]
+      category: security
+      tags: [cloud, iam, misconfiguration]
+
+  # ── Logging & Monitoring ─────────────────────────────────────────
+
+  - id: cloud-secret-in-env-log
+    pattern-either:
+      - pattern: 'logger.info(f"Connecting with key: {$API_KEY}")'
+      - pattern: "console.log('API Key:', process.env.API_KEY)"
+      - pattern: 'logger.debug(f"Auth token: {$TOKEN}")'
+    message: "API key or auth token written to application logs — visible in centralized logging platforms [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [cloud, secrets, logging]
+
+  - id: cloud-log-injection
+    pattern-either:
+      - pattern: logger.info($REQUEST.json().get("message"))
+      - pattern: 'logger.info(f"User action: {$REQUEST.args.get(''action'')}")'
+      - pattern: "console.log(req.body.message)"
+    message: "User-controlled string written directly to logs — log injection for log forging or SIEM evasion [CWE-117]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-117"]
+      category: security
+      tags: [cloud, log-injection]
+
+  # ── Subdomain Takeover / Infrastructure ─────────────────────────
+
+  - id: cloud-cname-to-unclaimed-service
+    pattern-regex: 'CNAME\s+[^\s]+\.(s3\.amazonaws\.com|azurewebsites\.net|github\.io|herokuapp\.com|netlify\.app)\.'
+    message: "DNS CNAME points to cloud service that may be unclaimed — subdomain takeover risk [CWE-284]"
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [cloud, subdomain-takeover, dns]
+
+  # ── Feature Flags / Config Exposure ─────────────────────────────
+
+  - id: cloud-feature-flag-admin-bypass
+    pattern-either:
+      - pattern: |
+          if $REQUEST.args.get("debug") == "true":
+              return admin_panel()
+      - pattern: |
+          if req.query.beta === 'true':
+              showAdminFeatures()
+      - pattern: |
+          if $REQUEST.headers.get("X-Debug-Mode"):
+              expose_internal_state()
+    message: "Feature flag or debug mode activated via user-supplied request parameter — authentication bypass [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [cloud, feature-flag, auth-bypass]
+
+  # ── SAML / SSO ───────────────────────────────────────────────────
+
+  - id: cloud-saml-signature-not-verified
+    pattern-either:
+      - pattern: |
+          saml_response = request.form.get("SAMLResponse")
+          user_data = parse_saml(saml_response)
+      - pattern: |
+          const samlResponse = req.body.SAMLResponse
+          const userData = parseSAML(samlResponse)
+    message: "SAML response parsed without explicit signature verification — SAML authentication bypass [CWE-347]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-347"]
+      category: security
+      tags: [cloud, saml, sso, authentication-bypass]
+
+  - id: cloud-jwt-algorithm-none
+    pattern-either:
+      - pattern: 'jwt.decode($TOKEN, options={"verify_signature": False})'
+      - pattern: jwt.decode($TOKEN, algorithms=["none"])
+      - pattern: "jwt.verify($TOKEN, '', { algorithms: ['none'] })"
+      - pattern: "jwt.decode($TOKEN, { complete: true })"
+    message: "JWT decoded without signature verification or with 'none' algorithm — token forgery accepted [CWE-347]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-347"]
+      category: security
+      tags: [cloud, jwt, authentication-bypass]

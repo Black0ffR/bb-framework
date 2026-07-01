@@ -1,0 +1,346 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # SOCIAL MEDIA / CONTENT PLATFORMS
+  # Target examples: Meta, Twitter/X, TikTok, Snapchat, Reddit,
+  #                  LinkedIn, Pinterest, Tumblr, Discord, Twitch
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── IDOR / Access Control ────────────────────────────────────────
+
+  - id: social-post-idor-no-owner-check
+    pattern-either:
+      - pattern: Post.objects.get(id=$REQUEST.args.get("post_id"))
+      - pattern: Post.objects.get(id=$REQUEST.json().get("post_id"))
+      - pattern: "Post.findById(req.params.postId)"
+      - pattern: "Post.findOne({ _id: req.query.id })"
+    message: "Post fetched by ID without verifying requesting user owns or can view it — IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [social, idor, post]
+
+  - id: social-dm-message-idor
+    pattern-either:
+      - pattern: Message.objects.get(id=$REQUEST.args.get("message_id"))
+      - pattern: "Message.findById(req.params.id)"
+      - pattern: "DirectMessage.findOne({ id: req.query.messageId })"
+    message: "Direct message fetched by ID without thread/participant verification — IDOR on private messages [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [social, idor, dm, privacy]
+
+  - id: social-profile-update-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/api/profile/<int:user_id>", methods=["PUT"])
+          def update_profile($USER_ID):
+              User.objects.filter(id=$USER_ID).update(**$REQUEST.json())
+      - pattern: "router.put('/profile/:userId', (req, res) => { User.updateOne({ _id: req.params.userId }, req.body) })"
+    message: "Profile update uses URL user_id without verifying it matches authenticated session — IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [social, idor, profile-update]
+
+  # ── Account Takeover ─────────────────────────────────────────────
+
+  - id: social-password-reset-no-expiry
+    pattern-either:
+      - pattern: |
+          token = $REQUEST.args.get("token")
+          user = PasswordResetToken.objects.get(token=token)
+          user.set_password($NEW_PASSWORD)
+      - pattern: |
+          const token = req.query.token
+          const reset = await PasswordReset.findOne({ token })
+          await user.setPassword(req.body.password)
+    message: "Password reset token consumed without checking expiry time — stale tokens remain valid [CWE-613]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-613"]
+      category: security
+      tags: [social, account-takeover, password-reset]
+
+  - id: social-email-enumeration-distinct-response
+    pattern-either:
+      - pattern: |
+          user = User.objects.filter(email=$EMAIL).first()
+          if user is None:
+              return jsonify({"error": "Email not found"}), 404
+          else:
+              return jsonify({"message": "Reset email sent"})
+      - pattern: |
+          const user = await User.findOne({ email })
+          if (!user) return res.status(404).json({ error: 'Email not registered' })
+    message: "Password reset returns different responses for registered vs unregistered emails — account enumeration [CWE-204]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-204"]
+      category: security
+      tags: [social, enumeration, account-takeover]
+
+  - id: social-oauth-state-not-validated
+    pattern-either:
+      - pattern: |
+          code = request.args.get("code")
+          token = exchange_oauth_code(code)
+      - pattern: |
+          const code = req.query.code
+          const token = await exchangeOAuthCode(code)
+    message: "OAuth callback does not validate 'state' parameter — CSRF allowing account linking hijack [CWE-352]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-352"]
+      category: security
+      tags: [social, oauth, csrf, account-takeover]
+
+  - id: social-password-reset-token-weak
+    pattern-either:
+      - pattern: reset_token = str(uuid.uuid4()).replace("-", "")[:16]
+      - pattern: reset_token = hashlib.md5($EMAIL.encode()).hexdigest()
+      - pattern: "const resetToken = Math.random().toString(36).substr(2)"
+      - pattern: "const token = crypto.createHash('md5').update(email).digest('hex')"
+    message: "Password reset token generated with weak/predictable method — token forgery risk [CWE-340]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-340"]
+      category: security
+      tags: [social, account-takeover, token-prediction]
+
+  # ── XSS & Content Injection ──────────────────────────────────────
+
+  - id: social-bio-stored-xss
+    pattern-either:
+      - pattern: |
+          bio = request.json.get("bio")
+          User.objects.filter(id=$ID).update(bio=bio)
+      - pattern: "await User.updateOne({ _id: userId }, { bio: req.body.bio })"
+    message: "User bio stored without sanitization — stored XSS when displayed to other users [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [social, xss, bio]
+
+  - id: social-username-xss
+    pattern-either:
+      - pattern: |
+          username = request.json.get("username")
+          User.objects.filter(id=$ID).update(username=username)
+      - pattern: "User.updateOne({ _id: id }, { username: req.body.username })"
+    message: "Username stored without XSS sanitization — rendered in notifications, comments, @ mentions [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [social, xss, username]
+
+  - id: social-comment-stored-xss
+    pattern-either:
+      - pattern: |
+          comment = request.json.get("text")
+          Comment(post_id=$POST_ID, text=comment).save()
+      - pattern: "await Comment.create({ postId, text: req.body.text })"
+    message: "Comment stored without HTML sanitization — stored XSS to all post viewers [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [social, xss, comment]
+
+  # ── GraphQL ──────────────────────────────────────────────────────
+
+  - id: social-graphql-introspection-enabled
+    pattern-either:
+      - pattern: graphene.Schema(query=$QUERY, introspection=True)
+      - pattern: "new ApolloServer({ typeDefs, resolvers })"
+      - pattern: "new ApolloServer({ typeDefs, resolvers, introspection: true })"
+    message: "GraphQL introspection enabled — exposes full schema to attackers in production [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [social, graphql, information-disclosure]
+
+  - id: social-graphql-no-depth-limit
+    pattern-either:
+      - pattern: graphene.Schema(query=$QUERY)
+      - pattern: "new ApolloServer({ schema })"
+    message: "GraphQL server configured without query depth or complexity limits — DoS via deeply nested queries [CWE-400]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-400"]
+      category: security
+      tags: [social, graphql, dos, depth-limit]
+
+  # ── File Upload ──────────────────────────────────────────────────
+
+  - id: social-avatar-upload-no-magic-bytes
+    pattern-either:
+      - pattern: |
+          file = request.files.get("avatar")
+          ext = file.filename.rsplit(".", 1)[-1]
+          if ext in ["jpg", "png", "gif"]:
+              file.save(os.path.join(AVATAR_DIR, file.filename))
+      - pattern: |
+          const ext = path.extname(file.originalname)
+          if (['.jpg', '.png', '.gif'].includes(ext)) {
+              fs.writeFileSync(destPath, file.buffer)
+          }
+    message: "Avatar upload validated by extension only, not magic bytes — polyglot file bypass [CWE-434]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-434"]
+      category: security
+      tags: [social, file-upload, avatar]
+
+  - id: social-media-upload-ssrf
+    pattern-either:
+      - pattern: |
+          image_url = request.json.get("image_url")
+          response = requests.get(image_url)
+      - pattern: |
+          const imageUrl = req.body.imageUrl
+          const response = await fetch(imageUrl)
+    message: "External image fetched from user-supplied URL without SSRF protection — internal service exposure [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [social, ssrf, media-upload]
+
+  # ── Rate Limiting / Brute Force ──────────────────────────────────
+
+  - id: social-login-no-rate-limit
+    pattern-either:
+      - pattern: |
+          @app.route("/login", methods=["POST"])
+          def login():
+              username = request.json.get("username")
+              password = request.json.get("password")
+      - pattern: "router.post('/login', async (req, res) => { const { username, password } = req.body"
+    message: "Login endpoint defined without rate limiting import or decorator — brute force possible [CWE-307]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [social, brute-force, login]
+
+  - id: social-follow-spam-no-rate-limit
+    pattern-either:
+      - pattern: |
+          @app.route("/api/follow", methods=["POST"])
+          def follow_user():
+              Follow(follower=$CURRENT_USER, following=$TARGET).save()
+      - pattern: "router.post('/follow', async (req, res) => { await Follow.create({ followerId, followingId })"
+    message: "Follow endpoint has no rate limiting — spam follow/unfollow at scale [CWE-307]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [social, rate-limit, spam]
+
+  # ── Privacy / Data Exposure ──────────────────────────────────────
+
+  - id: social-private-post-leaked-in-api
+    pattern-either:
+      - pattern: Post.objects.filter(user_id=$USER_ID).values()
+      - pattern: "Post.find({ userId: req.params.userId })"
+    message: "Post query filters by user ID only — private/archived posts may be returned to unauthorized viewers [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [social, privacy, idor]
+
+  - id: social-phone-number-in-api-response
+    pattern-either:
+      - pattern: return jsonify(User.objects.get(id=$ID).to_dict())
+      - pattern: "res.json(await User.findById(req.params.id))"
+    message: "Full user object serialized in API response — phone number, email, and private fields may be exposed [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [social, pii, over-exposure]
+
+  - id: social-pii-in-activity-log
+    pattern-either:
+      - pattern: logger.info(f"User {$USER.email} performed {$ACTION} on {$TARGET}")
+      - pattern: "console.log(`User ${user.phone} action: ${action}`)"
+    message: "PII (email/phone) written to activity logs — visible to log aggregators and third-party services [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [social, pii, logging]
+
+  # ── Content Moderation Bypass ────────────────────────────────────
+
+  - id: social-admin-action-no-role-check
+    pattern-either:
+      - pattern: |
+          @app.route("/admin/delete-post/<int:post_id>", methods=["DELETE"])
+          def delete_post($POST_ID):
+              Post.objects.get(id=$POST_ID).delete()
+      - pattern: "router.delete('/admin/posts/:id', async (req, res) => { await Post.findByIdAndDelete(req.params.id)"
+    message: "Admin action (delete post) accessible without role verification middleware [CWE-306]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [social, admin, authorization]
+
+  - id: social-report-abuse-idor
+    pattern-either:
+      - pattern: Report.objects.get(id=$REQUEST.args.get("report_id")).resolve()
+      - pattern: "await Report.findByIdAndUpdate(req.params.id, { resolved: true })"
+    message: "Abuse report resolved by ID without moderator role check — any user can suppress reports [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [social, moderation, idor]
+
+  # ── Webhook / Integrations ───────────────────────────────────────
+
+  - id: social-webhook-no-signature-verify
+    pattern-either:
+      - pattern: |
+          @app.route("/webhook", methods=["POST"])
+          def handle_webhook():
+              data = request.json
+      - pattern: "router.post('/webhook', (req, res) => { const event = req.body"
+    message: "Webhook handler processes payload without verifying HMAC signature — forged events accepted [CWE-345]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [social, webhook, integrity]

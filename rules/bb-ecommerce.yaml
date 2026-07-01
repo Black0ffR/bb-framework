@@ -1,0 +1,312 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # E-COMMERCE / RETAIL
+  # Target examples: Shopify, Amazon, eBay, Etsy, Walmart, Target,
+  #                  WooCommerce, Magento, BigCommerce, Zalando
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & Keys ──────────────────────────────────────────────
+
+  - id: ecom-shopify-secret-token
+    pattern-regex: 'shpat_[0-9a-fA-F]{32}|shpss_[0-9a-fA-F]{32}|shppa_[0-9a-fA-F]{32}'
+    message: "Shopify access/private-app token detected — rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, ruby, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [ecommerce, shopify, secrets]
+
+  - id: ecom-stripe-webhook-secret
+    pattern-regex: 'whsec_[0-9a-zA-Z]{32,}'
+    message: "Stripe webhook signing secret exposed — attackers can forge webhook events [CWE-798]"
+    languages: [python, javascript, typescript, go, ruby, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [ecommerce, stripe, webhook, secrets]
+
+  - id: ecom-paypal-client-secret
+    pattern-regex: 'PAYPAL_CLIENT_SECRET\s*[=:]\s*["\x27][A-Za-z0-9_\-]{16,}'
+    message: "PayPal client secret detected in source — use environment variables [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [ecommerce, paypal, secrets]
+
+  # ── Price / Cart Manipulation ────────────────────────────────────
+
+  - id: ecom-price-from-user-input
+    pattern-either:
+      - pattern: price = float($REQUEST.json().get("price"))
+      - pattern: price = int($REQUEST.form.get("price"))
+      - pattern: "unit_price = parseFloat($REQ.body.price)"
+      - pattern: "amount = Number($REQ.body.amount)"
+    message: "Price or amount taken directly from user request body — never trust client-supplied prices [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [ecommerce, price-manipulation, logic]
+
+  - id: ecom-discount-rate-from-request
+    pattern-either:
+      - pattern: discount = $REQUEST.json().get("discount")
+      - pattern: discount_pct = float($REQUEST.args.get("discount"))
+      - pattern: "const discount = req.body.discount"
+      - pattern: "discountRate = parseFloat(req.query.discount)"
+    message: "Discount rate sourced from user input — server must calculate discounts from DB, not client [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [ecommerce, discount, logic-flaw]
+
+  - id: ecom-cart-total-no-revalidation
+    patterns:
+      - pattern: |
+          def checkout($REQUEST):
+              total = $REQUEST.json().get("total")
+              charge($PAYMENT_METHOD, total)
+      - pattern-not: total = calculate_total($CART)
+    message: "Checkout uses client-supplied total without server-side revalidation — price manipulation risk [CWE-20]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [ecommerce, checkout, logic-flaw]
+
+  - id: ecom-negative-quantity-not-checked
+    pattern-either:
+      - pattern: |
+          quantity = int($REQUEST.json().get("quantity"))
+          total = price * quantity
+      - pattern: |
+          qty = parseInt($REQ.body.quantity)
+          total = price * qty
+    message: "Quantity from request multiplied without sign/range check — negative quantities may produce refunds [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [ecommerce, quantity, logic-flaw]
+
+  # ── IDOR / Access Control ────────────────────────────────────────
+
+  - id: ecom-order-idor
+    pattern-either:
+      - pattern: Order.objects.get(id=$REQUEST.args.get("order_id"))
+      - pattern: Order.objects.get(order_id=$REQUEST.args.get("order_id"))
+      - pattern: "Order.findById(req.params.orderId)"
+      - pattern: "Order.findOne({ id: req.query.order_id })"
+    message: "Order fetched by ID from user input without ownership check — IDOR, any user can view orders [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [ecommerce, idor, order]
+
+  - id: ecom-invoice-idor
+    pattern-either:
+      - pattern: Invoice.objects.get(id=$REQUEST.args.get("invoice_id"))
+      - pattern: "Invoice.findById(req.params.id)"
+    message: "Invoice fetched by user-supplied ID without auth check — IDOR exposes billing data [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [ecommerce, idor, invoice]
+
+  - id: ecom-admin-route-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/admin/orders")
+          def admin_orders():
+              return Order.objects.all()
+      - pattern: |
+          @app.route("/admin/users")
+          def admin_users():
+              return User.objects.all()
+    message: "Admin route defined without decorator/middleware authentication check [CWE-306]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [ecommerce, admin, authentication]
+
+  # ── Coupon / Promo Abuse ─────────────────────────────────────────
+
+  - id: ecom-coupon-no-rate-limit
+    pattern: |
+      @app.route("/apply-coupon", methods=["POST"])
+      def apply_coupon():
+          code = request.json.get("code")
+    message: "Coupon endpoint lacks rate limiting — brute-force enumeration of promo codes possible [CWE-307]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [ecommerce, coupon, brute-force]
+
+  - id: ecom-coupon-single-use-race
+    pattern-either:
+      - pattern: |
+          coupon = Coupon.objects.get(code=$CODE)
+          if coupon.used == False:
+              apply_discount($ORDER)
+              coupon.used = True
+              coupon.save()
+      - pattern: |
+          const coupon = await Coupon.findOne({ code })
+          if (!coupon.used) {
+              applyDiscount(order)
+              coupon.used = true
+              await coupon.save()
+          }
+    message: "Single-use coupon validated and marked without atomic transaction — race condition allows multiple uses [CWE-362]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [ecommerce, coupon, race-condition]
+
+  # ── XSS / Injection ─────────────────────────────────────────────
+
+  - id: ecom-review-stored-xss
+    pattern-either:
+      - pattern: |
+          review_text = request.json.get("review")
+          db.save(review_text)
+      - pattern: "Review.create({ text: req.body.review })"
+    message: "User review stored without sanitization — stored XSS when rendered to other users [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [ecommerce, xss, review]
+
+  - id: ecom-product-search-sqli
+    pattern-either:
+      - pattern: |
+          query = "SELECT * FROM products WHERE name LIKE '%" + $SEARCH + "%'"
+          $CUR.execute(query)
+      - pattern: |
+          db.raw(`SELECT * FROM products WHERE name LIKE '%${req.query.q}%'`)
+    message: "Product search query built via string concatenation — SQL injection [CWE-89]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-89"]
+      category: security
+      tags: [ecommerce, sqli, search]
+
+  # ── File Upload ──────────────────────────────────────────────────
+
+  - id: ecom-product-image-upload-no-type-check
+    pattern-either:
+      - pattern: |
+          file = request.files.get("image")
+          file.save(os.path.join(UPLOAD_DIR, file.filename))
+      - pattern: |
+          const file = req.file
+          fs.writeFileSync(path.join(uploadDir, file.originalname), file.buffer)
+    message: "File upload saved using original filename without content-type or extension validation [CWE-434]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-434"]
+      category: security
+      tags: [ecommerce, file-upload, webshell]
+
+  # ── PII / Data Exposure ──────────────────────────────────────────
+
+  - id: ecom-full-card-number-stored
+    pattern-either:
+      - pattern: card_number = $REQUEST.json().get("card_number")
+      - pattern: "cardNumber = req.body.cardNumber"
+    message: "Full card number read from request body — PCI-DSS violation, use tokenization [CWE-312]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-312"]
+      category: security
+      tags: [ecommerce, pci, card-data]
+
+  - id: ecom-customer-pii-in-logs
+    pattern-either:
+      - pattern: 'logger.info(f"Customer data: {$CUSTOMER_OBJ}")'
+      - pattern: "console.log('Customer:', customer)"
+      - pattern: 'print(f"Processing order for {$EMAIL} - card {$CARD}")'
+    message: "Customer PII or payment data logged — visible in log aggregators and CI build logs [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [ecommerce, pii, logging]
+
+  - id: ecom-address-in-url
+    pattern-either:
+      - pattern: f"/order/confirm?email={$EMAIL}&address={$ADDRESS}"
+      - pattern: "`/order/confirm?email=${email}&card=${card}`"
+    message: "Customer email or address in URL query string — logged in browser history and proxies [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [ecommerce, pii, information-disclosure]
+
+  # ── Inventory / Stock Logic ──────────────────────────────────────
+
+  - id: ecom-stock-check-race-condition
+    pattern-either:
+      - pattern: |
+          if Product.objects.get(id=$ID).stock > 0:
+              place_order($ID)
+              Product.objects.filter(id=$ID).update(stock=F("stock") - 1)
+      - pattern: |
+          const product = await Product.findById(id)
+          if (product.stock > 0) {
+              await placeOrder(id)
+              await Product.updateOne({ _id: id }, { $inc: { stock: -1 } })
+          }
+    message: "Stock check and decrement not atomic — concurrent requests can oversell inventory [CWE-362]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [ecommerce, inventory, race-condition]
+
+  # ── Mass Assignment ──────────────────────────────────────────────
+
+  - id: ecom-user-role-mass-assignment
+    pattern-either:
+      - pattern: User.objects.filter(id=$ID).update(**$REQUEST.json())
+      - pattern: "User.updateOne({ _id: id }, req.body)"
+      - pattern: "await User.update(req.body)"
+    message: "User record updated with unfiltered request body — mass assignment may allow role escalation [CWE-915]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-915"]
+      category: security
+      tags: [ecommerce, mass-assignment, privilege-escalation]

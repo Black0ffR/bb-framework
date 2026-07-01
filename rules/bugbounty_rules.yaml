@@ -1,0 +1,1236 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # UNIVERSAL RULES (all company types)
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: universal-hardcoded-secret-assignment
+    pattern-either:
+      - pattern: $KEY = "$VALUE"
+      - pattern: $KEY = '$VALUE'
+    pattern-not-either:
+      - pattern: $KEY = ""
+      - pattern: $KEY = "example"
+      - pattern: $KEY = "test"
+      - pattern: $KEY = "your_key_here"
+      - pattern: $KEY = "changeme"
+    message: "Hardcoded secret in variable assignment — check if $VALUE is a real credential [CWE-798]"
+    languages: [python, javascript, typescript, go, java, ruby]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: low
+      tags: [universal, secrets]
+
+  - id: universal-aws-access-key
+    pattern-regex: 'AKIA[0-9A-Z]{16}'
+    message: "AWS Access Key ID pattern detected — rotate immediately if real [CWE-798]"
+    languages: [python, javascript, typescript, go, java, ruby, bash, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [universal, secrets, aws]
+
+  - id: universal-private-key-header
+    pattern-regex: '-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'
+    message: "Private key material embedded in source code [CWE-321]"
+    languages: [python, javascript, typescript, go, java, ruby, bash, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-321"]
+      category: security
+      confidence: high
+      tags: [universal, secrets, crypto]
+
+  - id: universal-jwt-hardcoded-secret
+    pattern-either:
+      - pattern: jwt.encode($PAYLOAD, "$SECRET", ...)
+      - pattern: jwt.sign($PAYLOAD, "$SECRET", ...)
+      - pattern: jwt.verify($TOKEN, "$SECRET", ...)
+    message: "Hardcoded JWT secret — use environment variable for signing key [CWE-798]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [universal, auth, jwt]
+
+  - id: universal-debug-enabled-production
+    pattern-either:
+      - pattern: DEBUG = True
+      - pattern: debug=True
+      - pattern: app.debug = True
+      - pattern: app.run(..., debug=True, ...)
+    message: "Debug mode enabled — exposes stack traces and internal state in production [CWE-94]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-94"]
+      category: security
+      tags: [universal, config]
+
+  - id: universal-insecure-random-token
+    pattern-either:
+      - pattern: token = str(random.random())
+      - pattern: token = random.randint($A, $B)
+      - pattern: session_id = str(random.random())
+      - pattern: api_key = random.randint($A, $B)
+    message: "Token generated with non-cryptographic random — use secrets.token_hex() [CWE-338]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-338"]
+      category: security
+      tags: [universal, auth, crypto]
+
+  - id: universal-open-redirect
+    pattern-either:
+      - pattern: redirect($REQUEST.args.get($URL))
+      - pattern: redirect($REQUEST.GET.get($URL))
+      - pattern: res.redirect($REQ.query.$PARAM)
+      - pattern: window.location = $REQ.$PARAM
+    message: "Potential open redirect using unvalidated user input [CWE-601]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-601"]
+      category: security
+      tags: [universal, redirect]
+
+  - id: universal-ssrf-unvalidated-url
+    pattern-either:
+      - pattern: requests.get($REQUEST.args.get($URL), ...)
+      - pattern: requests.get($REQUEST.form.get($URL), ...)
+      - pattern: urllib.request.urlopen($REQUEST.args.get($URL))
+      - pattern: http.get($REQ.query.$URL)
+      - pattern: fetch($REQ.body.$URL)
+    message: "HTTP request to user-supplied URL — SSRF risk, validate against allowlist [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [universal, ssrf]
+
+  - id: universal-path-traversal-user-input
+    pattern-either:
+      - pattern: open(os.path.join($BASE, $REQUEST.args.get($PATH)), ...)
+      - pattern: open($BASE + $REQUEST.args.get($PATH), ...)
+      - pattern: fs.readFile($REQ.query.$FILE, ...)
+      - pattern: fs.readFileSync($REQ.query.$FILE, ...)
+    message: "File path constructed from user input — path traversal risk [CWE-22]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-22"]
+      category: security
+      tags: [universal, traversal]
+
+  - id: universal-sql-injection-string-concat
+    pattern-either:
+      - pattern: $CUR.execute("SELECT " + $USERINPUT)
+      - pattern: $CUR.execute(f"SELECT ...{$USERINPUT}...")
+      - pattern: $CUR.execute("SELECT " % $USERINPUT)
+      - pattern: db.query("SELECT " + $USERINPUT)
+      - pattern: connection.query(`SELECT ${$USERINPUT}`)
+    message: "SQL query constructed with string concatenation — use parameterized queries [CWE-89]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-89"]
+      category: security
+      tags: [universal, sqli]
+
+  - id: universal-xxe-lxml
+    pattern-either:
+      - pattern: etree.parse($XML)
+      - pattern: etree.fromstring($XML)
+      - pattern: lxml.etree.parse($XML)
+    pattern-not-either:
+      - pattern: etree.XMLParser(resolve_entities=False)
+    message: "XML parsed without disabling external entity resolution — XXE risk [CWE-611]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-611"]
+      category: security
+      tags: [universal, xxe]
+
+  - id: universal-cors-wildcard
+    pattern-either:
+      - pattern: response.headers["Access-Control-Allow-Origin"] = "*"
+      - pattern: res.header("Access-Control-Allow-Origin", "*")
+      - pattern: CORS($APP, origins="*")
+      - pattern: 'cors({ origin: "*" })'
+    message: "CORS wildcard allows any origin to read responses — restrict to known domains [CWE-346]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-346"]
+      category: security
+      tags: [universal, cors]
+
+  - id: universal-insecure-cookie-flags
+    pattern-either:
+      - pattern: response.set_cookie($NAME, $VALUE, secure=False, ...)
+      - pattern: response.set_cookie($NAME, $VALUE, httponly=False, ...)
+      - pattern: 'res.cookie($NAME, $VALUE, { httpOnly: false, ... })'
+      - pattern: 'res.cookie($NAME, $VALUE, { secure: false, ... })'
+    message: "Cookie missing secure or httpOnly flag — vulnerable to interception or XSS theft [CWE-614]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-614"]
+      category: security
+      tags: [universal, session]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # FINTECH / BANKING / PAYMENT PROCESSORS
+  # Target examples: Stripe, PayPal, Revolut, Wise, Coinbase,
+  #                  Brex, Mercury, Square, Affirm, Klarna
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: fintech-stripe-key-hardcoded
+    pattern-regex: '(sk_live_|sk_test_|pk_live_|pk_test_|rk_live_)[0-9a-zA-Z]{24,}'
+    message: "Stripe API key detected — revoke and rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, ruby, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [fintech, stripe, secrets]
+
+  - id: fintech-amount-integer-overflow
+    pattern-either:
+      - pattern: amount = int($AMOUNT) * 100
+      - pattern: charge_amount = $PRICE * $QUANTITY
+    message: "Payment amount calculation may overflow for large values — use Decimal arithmetic [CWE-190]"
+    languages: [python, javascript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-190"]
+      category: security
+      tags: [fintech, arithmetic]
+
+  - id: fintech-negative-amount-no-validation
+    pattern-either:
+      - pattern: |
+          amount = int($REQUEST.args.get("amount"))
+          charge($USER, amount)
+      - pattern: |
+          amount = float($BODY["amount"])
+          transfer($FROM, $TO, amount)
+    message: "Payment amount from user input not validated for negative values — price manipulation risk [CWE-20]"
+    languages: [python, javascript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [fintech, logic, price-manipulation]
+
+  - id: fintech-idempotency-key-missing
+    pattern-either:
+      - pattern: stripe.PaymentIntent.create(amount=$AMT, currency=$CUR)
+      - pattern: stripe.Charge.create(amount=$AMT, currency=$CUR)
+    pattern-not-either:
+      - pattern: stripe.PaymentIntent.create(..., idempotency_key=..., ...)
+      - pattern: stripe.Charge.create(..., idempotency_key=..., ...)
+    message: "Stripe charge without idempotency key — duplicate charges possible on retry [CWE-362]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [fintech, stripe, idempotency]
+
+  - id: fintech-webhook-signature-not-verified
+    pattern-either:
+      - pattern: |
+          @app.route($PATH, methods=["POST"])
+          def $FUNC():
+              data = request.json
+      - pattern: |
+          app.post($PATH, ($REQ, $RES) => {
+              const data = $REQ.body
+          })
+    pattern-not-either:
+      - pattern: stripe.Webhook.construct_event($PAYLOAD, $SIG, $SECRET)
+      - pattern: webhook.verify($PAYLOAD, $SIG)
+    message: "Webhook endpoint processes payload without signature verification — spoofed events possible [CWE-345]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [fintech, webhook, integrity]
+
+  - id: fintech-card-data-logged
+    pattern-either:
+      - pattern: logging.info($MSG, $CARD_NUMBER)
+      - pattern: print($CARD_NUMBER)
+      - pattern: logger.debug($MSG, card_number=$NUM)
+      - pattern: console.log($CARD)
+    message: "Potential card data written to logs — PCI-DSS violation risk [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [fintech, pci, logging]
+
+  - id: fintech-race-condition-balance-check
+    pattern: |
+      if $USER.balance >= $AMOUNT:
+          ...
+          $USER.balance -= $AMOUNT
+    message: "Balance check and deduction not atomic — race condition may allow overdraft [CWE-362]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-362"]
+      category: security
+      tags: [fintech, race-condition, toctou]
+
+  - id: fintech-insecure-direct-account-reference
+    pattern-either:
+      - pattern: Account.objects.get(id=$REQUEST.args.get("account_id"))
+      - pattern: Account.findById($REQ.query.account_id)
+      - pattern: db.query("SELECT * FROM accounts WHERE id = $1", [$REQ.body.account_id])
+    message: "Account fetched directly by user-supplied ID without ownership check — IDOR risk [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [fintech, idor, authorization]
+
+  - id: fintech-plaid-credentials-exposed
+    pattern-regex: '(access-sandbox-|access-development-|access-production-)[0-9a-f\-]{36}'
+    message: "Plaid access token detected in source — rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [fintech, plaid, secrets]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # E-COMMERCE / RETAIL / MARKETPLACE
+  # Target examples: Shopify, Etsy, eBay, Amazon, Wish,
+  #                  WooCommerce, Magento, BigCommerce
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: ecommerce-price-from-user-input
+    pattern-either:
+      - pattern: |
+          price = float($REQUEST.args.get("price"))
+          order.total = price * $QUANTITY
+      - pattern: |
+          price = $REQ.body.price
+          cart.add($ITEM, price)
+    message: "Order price sourced from user input — price tampering via request manipulation [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [ecommerce, price-tampering, logic]
+
+  - id: ecommerce-coupon-code-timing-attack
+    pattern: |
+      if coupon.code == $REQUEST.args.get("code"):
+          ...
+    message: "Coupon code compared with == — timing attack may allow code enumeration [CWE-208]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-208"]
+      category: security
+      tags: [ecommerce, timing, coupon]
+
+  - id: ecommerce-quantity-negative-no-check
+    pattern-either:
+      - pattern: |
+          quantity = int($REQUEST.args.get("quantity"))
+          order.total = $PRICE * quantity
+      - pattern: |
+          qty = parseInt($REQ.body.quantity)
+          total = price * qty
+    message: "Order quantity from user input not validated — negative quantity may subtract from total [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [ecommerce, logic, quantity]
+
+  - id: ecommerce-idor-order-access
+    pattern-either:
+      - pattern: Order.objects.get(id=$REQUEST.args.get("order_id"))
+      - pattern: Order.findById($REQ.params.id)
+      - pattern: db.query("SELECT * FROM orders WHERE id = ?", [$REQ.params.id])
+    message: "Order fetched by ID from user input without ownership check — IDOR risk [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [ecommerce, idor, orders]
+
+  - id: ecommerce-shopify-api-key
+    pattern-regex: 'shppa_[0-9a-fA-F]{32}|shpca_[0-9a-fA-F]{32}|shpss_[0-9a-fA-F]{32}'
+    message: "Shopify API credentials detected — rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, ruby, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [ecommerce, shopify, secrets]
+
+  - id: ecommerce-product-inventory-mass-assignment
+    pattern-either:
+      - pattern: Product.objects.filter(id=$ID).update(**$REQUEST.json())
+      - pattern: product.update($REQ.body)
+      - pattern: 'Product.update($REQ.body, { where: { id: $ID } })'
+    message: "Product updated with raw user-supplied dict — mass assignment may allow price/stock manipulation [CWE-915]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-915"]
+      category: security
+      tags: [ecommerce, mass-assignment]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # SAAS / CLOUD PLATFORMS / B2B
+  # Target examples: Salesforce, HubSpot, Atlassian, Notion,
+  #                  Slack, Zoom, Twilio, SendGrid, Datadog
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: saas-tenant-isolation-missing
+    pattern-either:
+      - pattern: |
+          def $FUNC($REQUEST):
+              data = Model.objects.filter(id=$REQUEST.GET.get("id"))
+      - pattern: 'Model.findOne({ _id: $REQ.params.id })'
+    pattern-not-either:
+      - pattern: Model.objects.filter(id=$ID, tenant=$TENANT)
+      - pattern: Model.objects.filter(id=$ID, org=$ORG)
+      - pattern: 'Model.findOne({ _id: $ID, tenantId: $TENANT })'
+    message: "Database query missing tenant/org filter — cross-tenant data access (IDOR) risk [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [saas, multi-tenancy, idor]
+
+  - id: saas-api-key-no-scope-check
+    pattern-either:
+      - pattern: |
+          api_key = $REQUEST.headers.get("X-API-Key")
+          if ApiKey.objects.filter(key=api_key).exists():
+              ...
+      - pattern: |
+          const key = $REQ.headers["x-api-key"]
+          if (await ApiKey.findOne({ key }))
+    message: "API key validated but scope/permissions not checked — may allow privilege escalation [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [saas, api-key, authorization]
+
+  - id: saas-twilio-credentials
+    pattern-regex: 'AC[0-9a-fA-F]{32}'
+    message: "Twilio Account SID pattern detected — verify and rotate if real [CWE-798]"
+    languages: [python, javascript, typescript, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [saas, twilio, secrets]
+
+  - id: saas-sendgrid-api-key
+    pattern-regex: 'SG\.[0-9A-Za-z\-_]{22}\.[0-9A-Za-z\-_]{43}'
+    message: "SendGrid API key detected — rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [saas, sendgrid, secrets]
+
+  - id: saas-subdomain-takeover-cname
+    pattern-regex: '(CNAME|cname)\s+[^\s]+\.(s3\.amazonaws\.com|azurewebsites\.net|herokuapp\.com|github\.io|fastly\.net|pantheonsite\.io)'
+    message: "CNAME points to cloud service — verify target still exists to prevent subdomain takeover [CWE-923]"
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-923"]
+      category: security
+      tags: [saas, subdomain-takeover]
+
+  - id: saas-webhook-url-user-controlled
+    pattern-either:
+      - pattern: |
+          webhook_url = $REQUEST.json().get("webhook_url")
+          requests.post(webhook_url, ...)
+      - pattern: |
+          const webhookUrl = $REQ.body.webhook_url
+          fetch(webhookUrl, ...)
+    message: "Webhook URL sourced from user input — SSRF via webhook delivery [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [saas, ssrf, webhook]
+
+  - id: saas-graphql-introspection-enabled
+    pattern-either:
+      - pattern: graphql($SCHEMA, introspection=True)
+      - pattern: 'GraphQLSchema({ ..., introspection: true, ... })'
+    message: "GraphQL introspection enabled in production — exposes full schema to attackers [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [saas, graphql, information-disclosure]
+
+  - id: saas-rate-limit-missing-sensitive-endpoint
+    pattern-either:
+      - pattern: |
+          @app.route("/api/login", methods=["POST"])
+          def login():
+      - pattern: |
+          @app.route("/api/reset-password", methods=["POST"])
+          def reset_password():
+      - pattern: |
+          app.post("/api/login", ($REQ, $RES) => {
+    pattern-not-either:
+      - pattern: "@limiter.limit"
+      - pattern: "rateLimit("
+      - pattern: "rate_limit"
+    message: "Sensitive endpoint may lack rate limiting — brute force and credential stuffing risk [CWE-307]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [saas, rate-limiting, auth]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # HEALTHCARE / MEDTECH / HEALTHTECH
+  # Target examples: Epic, Cerner, Veeva, 23andMe, Teladoc,
+  #                  Doximity, Health plans, Insurance portals
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: health-phi-logged
+    pattern-either:
+      - pattern: logging.info($MSG, ssn=$SSN)
+      - pattern: logging.debug($MSG, dob=$DOB)
+      - pattern: logger.info($MSG, patient_id=$PID)
+      - pattern: console.log($SSN)
+      - pattern: print(f"...{$SSN}...")
+    message: "PHI (SSN/DOB/patient ID) written to logs — HIPAA violation risk [CWE-532]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [healthcare, hipaa, phi, logging]
+
+  - id: health-patient-record-no-auth-check
+    pattern-either:
+      - pattern: |
+          @app.route("/patient/<int:patient_id>")
+          def get_patient(patient_id):
+              return Patient.query.get(patient_id)
+      - pattern: Patient.findById($REQ.params.patientId)
+    message: "Patient record endpoint — verify caller is authorised to access this patient's data [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, hipaa, idor, patient-data]
+
+  - id: health-fhir-resource-unvalidated
+    pattern-either:
+      - pattern: fhir_client.read($RESOURCE_TYPE, $REQUEST.args.get("id"))
+      - pattern: 'client.read({ resourceType: $TYPE, id: $REQ.query.id })'
+    message: "FHIR resource ID sourced from user input without access control — patient data IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [healthcare, fhir, idor]
+
+  - id: health-ssn-stored-plaintext
+    pattern-either:
+      - pattern: user.ssn = $REQUEST.form.get("ssn")
+      - pattern: patient.ssn = $REQ.body.ssn
+      - pattern: db.execute("INSERT INTO patients (ssn) VALUES (?)", [$SSN])
+    message: "SSN stored without encryption — encrypt at rest and mask in transit [CWE-312]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-312"]
+      category: security
+      tags: [healthcare, hipaa, ssn, encryption]
+
+  - id: health-medical-record-bulk-export
+    pattern-either:
+      - pattern: Patient.objects.all()
+      - pattern: Patient.find({})
+      - pattern: db.query("SELECT * FROM patients")
+    message: "Unrestricted patient record query — ensure pagination, scope, and access controls [CWE-213]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-213"]
+      category: security
+      tags: [healthcare, bulk-export, phi]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # CRYPTOCURRENCY / WEB3 / BLOCKCHAIN
+  # Target examples: Coinbase, Binance, Kraken, OpenSea,
+  #                  Uniswap, MetaMask, Chainlink, Alchemy
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: crypto-private-key-in-code
+    pattern-regex: '(0x)?[0-9a-fA-F]{64}'
+    message: "Potential Ethereum private key (64 hex chars) — verify and remove from source [CWE-321]"
+    languages: [javascript, typescript, python, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-321"]
+      category: security
+      confidence: low
+      tags: [crypto, web3, private-key]
+
+  - id: crypto-mnemonic-seed-phrase
+    pattern-regex: '([a-z]+\s){11}[a-z]+'
+    message: "Potential BIP39 mnemonic seed phrase detected in source [CWE-321]"
+    languages: [javascript, typescript, python, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-321"]
+      category: security
+      confidence: low
+      tags: [crypto, web3, mnemonic]
+
+  - id: crypto-tx-replay-no-nonce-check
+    pattern: |
+      def $FUNC($TX):
+          if verify_signature($TX):
+              process_transaction($TX)
+    message: "Transaction processed without nonce/replay check — replay attack possible [CWE-294]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-294"]
+      category: security
+      tags: [crypto, replay-attack]
+
+  - id: crypto-wei-to-ether-integer-division
+    pattern-either:
+      - pattern: ether_amount = wei_amount / 1000000000000000000
+      - pattern: ether = $WEI / 1e18
+    message: "Integer division truncates fractional ETH — use Decimal or Wei-only arithmetic [CWE-190]"
+    languages: [python, javascript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-190"]
+      category: security
+      tags: [crypto, arithmetic, precision]
+
+  - id: crypto-rpc-endpoint-exposed
+    pattern-regex: 'https?://(mainnet|ropsten|rinkeby|goerli)\.infura\.io/v3/[0-9a-f]{32}'
+    message: "Infura RPC endpoint with project ID exposed — restrict by origin [CWE-798]"
+    languages: [javascript, typescript, python, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [crypto, infura, rpc, secrets]
+
+  - id: crypto-alchemy-api-key
+    pattern-regex: 'alch-[0-9a-zA-Z_-]{32}'
+    message: "Alchemy API key detected — rotate and restrict key permissions [CWE-798]"
+    languages: [javascript, typescript, python, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [crypto, alchemy, secrets]
+
+  - id: crypto-unsigned-withdrawal-endpoint
+    pattern: |
+      @app.route("/withdraw", methods=["POST"])
+      def withdraw():
+          amount = request.json.get("amount")
+          address = request.json.get("address")
+    message: "Withdrawal endpoint — verify 2FA, signature, and rate limiting are enforced [CWE-285]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [crypto, withdrawal, authorization]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # SOCIAL MEDIA / CONTENT PLATFORMS / COMMUNICATIONS
+  # Target examples: Twitter/X, Reddit, Discord, Telegram,
+  #                  TikTok, Snapchat, LinkedIn, Medium
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: social-stored-xss-user-content
+    pattern-either:
+      - pattern: render_template($TEMPLATE, content=$REQUEST.form.get("content"))
+      - pattern: innerHTML = $REQ.body.content
+      - pattern: 'dangerouslySetInnerHTML={{ __html: $CONTENT }}'
+      - pattern: document.write($USER_INPUT)
+    message: "User-supplied content rendered without sanitization — stored XSS risk [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [social, xss, user-content]
+
+  - id: social-user-profile-idor
+    pattern-either:
+      - pattern: User.objects.get(username=$REQUEST.args.get("user"))
+      - pattern: 'User.findOne({ username: $REQ.query.user })'
+    message: "User profile fetched by username from query param — check if private profile access is controlled [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [social, idor, profile]
+
+  - id: social-message-recipient-not-verified
+    pattern-either:
+      - pattern: |
+          recipient = User.objects.get(id=$REQUEST.json().get("to"))
+          Message.create(sender=$CURRENT_USER, recipient=recipient, ...)
+      - pattern: |
+          const msg = new Message({ to: $REQ.body.to, from: $USER.id })
+          await msg.save()
+    message: "Message recipient not verified as connection/follower — may allow unsolicited contact [CWE-285]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-285"]
+      category: security
+      tags: [social, messaging, authorization]
+
+  - id: social-oauth-state-parameter-missing
+    pattern-either:
+      - pattern: redirect(f"https://...oauth/authorize?client_id={$CLIENT_ID}&redirect_uri={$URI}")
+      - pattern: res.redirect(`https://...oauth/authorize?client_id=${clientId}&redirect_uri=${uri}`)
+    message: "OAuth redirect missing state parameter — CSRF against OAuth flow [CWE-352]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-352"]
+      category: security
+      tags: [social, oauth, csrf]
+
+  - id: social-image-upload-no-type-check
+    pattern-either:
+      - pattern: |
+          file = request.files["image"]
+          file.save(os.path.join($UPLOAD_DIR, file.filename))
+      - pattern: |
+          const file = $REQ.file
+          fs.writeFileSync(path.join(uploadDir, file.originalname), file.buffer)
+    message: "File upload saved without MIME type validation — web shell upload risk [CWE-434]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-434"]
+      category: security
+      tags: [social, file-upload, webshell]
+
+  - id: social-pii-in-url-params
+    pattern-either:
+      - pattern: redirect(f"/profile?email={$USER.email}")
+      - pattern: res.redirect(`/profile?phone=${user.phone}`)
+      - pattern: f"/verify?ssn={$SSN}"
+    message: "PII included in URL parameters — appears in server logs and browser history [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [social, pii, information-disclosure]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # GOVERNMENT / PUBLIC SECTOR
+  # Target examples: USDS, CISA, Gov.uk, state portals,
+  #                  Benefits systems, Tax systems, DMV APIs
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: gov-ssn-validation-bypassable
+    pattern-either:
+      - pattern: |
+          ssn = request.form.get("ssn").replace("-", "")
+          if len(ssn) == 9:
+              ...
+      - pattern: |
+          const ssn = req.body.ssn.replace(/-/g, "")
+          if (ssn.length === 9)
+    message: "SSN validation checks only length — verify format, checksum, and legitimacy [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [government, ssn, validation]
+
+  - id: gov-benefit-amount-user-modifiable
+    pattern-either:
+      - pattern: |
+          benefit_amount = request.json.get("amount")
+          Benefit.create(user=$USER, amount=benefit_amount)
+      - pattern: |
+          const amount = req.body.amount
+          await Benefit.create({ userId, amount })
+    message: "Benefit amount sourced from user input — amount should be calculated server-side only [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [government, benefits, logic]
+
+  - id: gov-audit-log-missing
+    pattern: |
+      def $FUNC($REQUEST):
+          $RECORD.delete()
+    message: "Record deletion without audit log — government systems require immutable audit trails [CWE-778]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-778"]
+      category: security
+      tags: [government, audit, logging]
+
+  - id: gov-citizen-data-bulk-query
+    pattern-either:
+      - pattern: Citizen.objects.all()
+      - pattern: Citizen.find({})
+      - pattern: db.execute("SELECT * FROM citizens")
+      - pattern: db.execute("SELECT * FROM voters")
+    message: "Unrestricted bulk citizen data query — ensure purpose limitation and access controls [CWE-213]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-213"]
+      category: security
+      tags: [government, pii, bulk-export]
+
+  - id: gov-authentication-missing-mfa
+    pattern: |
+      @app.route("/admin", methods=["GET", "POST"])
+      @login_required
+      def admin_panel():
+    message: "Admin panel requires only login_required — government admin should enforce MFA [CWE-308]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-308"]
+      category: security
+      tags: [government, mfa, admin]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # TELECOM / ISP / NETWORK INFRASTRUCTURE
+  # Target examples: AT&T, Verizon, T-Mobile, Twilio, Vonage,
+  #                  Bandwidth.com, Lumen, Crown Castle
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: telecom-phone-number-enumeration
+    pattern-either:
+      - pattern: |
+          phone = request.args.get("phone")
+          user = User.objects.get(phone=phone)
+          return user.exists()
+      - pattern: |
+          const phone = req.query.phone
+          const exists = await User.exists({ phone })
+          res.json({ exists })
+    message: "Phone number enumeration endpoint — reveals whether numbers are registered [CWE-204]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-204"]
+      category: security
+      tags: [telecom, enumeration, phone]
+
+  - id: telecom-sms-otp-weak-length
+    pattern-either:
+      - pattern: otp = str(random.randint(100, 999))
+      - pattern: otp = str(random.randint(1000, 9999))
+      - pattern: 'const otp = Math.floor(Math.random() * 9000) + 1000'
+    message: "SMS OTP too short and generated with insecure random — use 6+ digits with secrets module [CWE-338]"
+    languages: [python, javascript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-338"]
+      category: security
+      tags: [telecom, otp, sms]
+
+  - id: telecom-carrier-lookup-unvalidated
+    pattern-either:
+      - pattern: lookup_carrier($REQUEST.args.get("phone"))
+      - pattern: lookupCarrier($REQ.query.phone)
+    message: "Carrier lookup with unvalidated phone number — may enable number probing at scale [CWE-918]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-918"]
+      category: security
+      tags: [telecom, carrier, enumeration]
+
+  - id: telecom-snmp-community-string
+    pattern-regex: "community\\s*=\\s*(public|private|community)"
+    message: "Default SNMP community string detected — change to non-default value [CWE-1188]"
+    languages: [python, javascript, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-1188"]
+      category: security
+      tags: [telecom, snmp, default-credential]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # GAMING / GAMING PLATFORMS
+  # Target examples: Steam, Epic, Roblox, Unity, EA, Activision,
+  #                  Riot Games, Supercell, Zynga
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: gaming-currency-server-side-not-validated
+    pattern-either:
+      - pattern: |
+          coins = request.json.get("coins")
+          user.coins += coins
+          user.save()
+      - pattern: |
+          const coins = req.body.coins
+          user.coins += coins
+          await user.save()
+    message: "In-game currency amount sourced from client — economy manipulation risk [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, economy, client-trust]
+
+  - id: gaming-game-state-client-authoritative
+    pattern-either:
+      - pattern: |
+          score = request.json.get("score")
+          Leaderboard.create(player=$USER, score=score)
+      - pattern: |
+          const score = req.body.score
+          await Leaderboard.create({ player: userId, score })
+    message: "Game score/state accepted directly from client — server-side validation required [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [gaming, anti-cheat, score-tampering]
+
+  - id: gaming-item-trade-no-ownership-check
+    pattern-either:
+      - pattern: |
+          item_id = request.json.get("item_id")
+          Item.objects.get(id=item_id).transfer_to($TARGET)
+      - pattern: |
+          const itemId = req.body.itemId
+          await Item.findByIdAndUpdate(itemId, { owner: target })
+    message: "Item transferred without verifying sender owns the item — item duplication/theft risk [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [gaming, items, idor, economy]
+
+  - id: gaming-matchmaking-player-data-exposed
+    pattern-either:
+      - pattern: return jsonify(Player.objects.filter(game_id=$GAME_ID).values())
+      - pattern: res.json(await Player.find({ gameId }).lean())
+    message: "Matchmaking returns full player records — may expose email, IP or private stats [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [gaming, matchmaking, information-disclosure]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # IOT / HARDWARE / EMBEDDED / SMART DEVICES
+  # Target examples: Ring, Nest, Tesla, Philips Hue, Wyze,
+  #                  Particle, Arduino Cloud, Tuya, SmartThings
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: iot-hardcoded-device-password
+    pattern-either:
+      - pattern: password = "admin"
+      - pattern: password = "12345"
+      - pattern: password = "password"
+      - pattern: DEFAULT_PASSWORD = "admin123"
+      - pattern: DEVICE_SECRET = "factory_default"
+    message: "Default/hardcoded device password — all devices ship with same credential [CWE-1188]"
+    languages: [python, javascript, c, cpp]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-1188"]
+      category: security
+      tags: [iot, default-credential, hardware]
+
+  - id: iot-mqtt-no-auth
+    pattern-either:
+      - pattern: client.connect($BROKER, $PORT)
+      - pattern: mqtt.connect($BROKER)
+      - pattern: mosquitto_connect($MOSQ, $HOST, $PORT, $KEEPALIVE)
+    pattern-not-either:
+      - pattern: client.username_pw_set($USER, $PASS)
+      - pattern: 'mqtt.connect($BROKER, { username: $USER, password: $PASS })'
+    message: "MQTT connection without authentication — any client can publish/subscribe [CWE-306]"
+    languages: [python, javascript, c]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [iot, mqtt, authentication]
+
+  - id: iot-firmware-update-no-signature-check
+    pattern: |
+      def update_firmware($DATA):
+          with open($FIRMWARE_PATH, "wb") as f:
+              f.write($DATA)
+    message: "Firmware written without signature verification — arbitrary firmware injection risk [CWE-345]"
+    languages: [python, c]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [iot, firmware, integrity]
+
+  - id: iot-device-command-injection
+    pattern-either:
+      - pattern: os.system(f"...{$REQUEST.json().get('command')}...")
+      - pattern: subprocess.run($REQUEST.args.get("cmd"), shell=True)
+    message: "Device command constructed from user/API input — RCE via command injection [CWE-78]"
+    languages: [python]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-78"]
+      category: security
+      tags: [iot, command-injection, rce]
+
+  - id: iot-telnet-enabled
+    pattern-either:
+      - pattern: server = socket.socket()
+      - pattern: sock.bind(("0.0.0.0", 23))
+      - pattern: TELNET_PORT = 23
+    message: "Telnet service binding on port 23 — use SSH instead, Telnet transmits plaintext [CWE-319]"
+    languages: [python, c]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-319"]
+      category: security
+      tags: [iot, telnet, cleartext]
+
+  - id: iot-cloud-api-device-id-predictable
+    pattern-either:
+      - pattern: device_id = f"device_{$INDEX}"
+      - pattern: device_id = "DEV" + str($ID).zfill(6)
+      - pattern: const deviceId = `device_${Math.floor(Math.random() * 10000)}`
+    message: "Predictable device ID generation — enables device enumeration across fleet [CWE-330]"
+    languages: [python, javascript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-330"]
+      category: security
+      tags: [iot, device-id, enumeration]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # TRAVEL / HOSPITALITY / BOOKING
+  # Target examples: Booking.com, Airbnb, Expedia, Marriott,
+  #                  Delta, United, Uber, Lyft, DoorDash
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: travel-reservation-idor
+    pattern-either:
+      - pattern: Reservation.objects.get(confirmation_number=$REQUEST.args.get("conf"))
+      - pattern: 'Booking.findOne({ confirmationCode: $REQ.query.code })'
+    message: "Reservation fetched by confirmation number without auth — PNR enumeration possible [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [travel, reservation, idor, pnr]
+
+  - id: travel-passenger-data-in-url
+    pattern-either:
+      - pattern: f"/checkin?passport={$PASSPORT}"
+      - pattern: f"/boarding?name={$FIRST_NAME}&dob={$DOB}"
+      - pattern: "`/checkin?passport=${passport}`"
+    message: "Passenger PII in URL — visible in logs, proxies and referrer headers [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [travel, pii, information-disclosure]
+
+  - id: travel-driver-location-mass-query
+    pattern-either:
+      - pattern: Driver.objects.filter(status="available").values("lat", "lon", "name", "phone")
+      - pattern: 'Driver.find({ status: "available" }, { lat: 1, lon: 1, name: 1, phone: 1 })'
+    message: "Query returns driver location with PII in bulk — location aggregation and stalking risk [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [travel, rideshare, location, pii]
+
+  - id: travel-promo-code-no-rate-limit
+    pattern: |
+      @app.route("/apply-promo", methods=["POST"])
+      def apply_promo():
+          code = request.json.get("code")
+    message: "Promo code endpoint without rate limiting — brute force enumeration of codes [CWE-307]"
+    languages: [python]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [travel, promo, brute-force]
+
+
+  # ═══════════════════════════════════════════════════════════════
+  # DEVTOOLS / INFRASTRUCTURE / SECURITY TOOLS
+  # Target examples: GitHub, GitLab, Netlify, Vercel, CircleCI,
+  #                  Snyk, HashiCorp, JFrog, PagerDuty
+  # ═══════════════════════════════════════════════════════════════
+
+  - id: devtools-github-token
+    pattern-regex: 'gh[pousr]_[0-9a-zA-Z]{36,255}'
+    message: "GitHub personal access token detected — rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, bash, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [devtools, github, secrets]
+
+  - id: devtools-ci-secret-in-log
+    pattern-either:
+      - pattern: print(os.environ.get($SECRET_VAR))
+      - pattern: console.log(process.env[$SECRET])
+      - pattern: echo $SECRET_VAR
+    message: "Environment variable (possible secret) printed to stdout/logs — visible in CI build logs [CWE-532]"
+    languages: [python, javascript, bash]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-532"]
+      category: security
+      tags: [devtools, ci, secrets, logging]
+
+  - id: devtools-arbitrary-code-execution-eval
+    pattern-either:
+      - pattern: eval($REQUEST.json().get("code"))
+      - pattern: exec($REQUEST.json().get("script"))
+      - pattern: eval($REQ.body.code)
+      - pattern: vm.runInNewContext($REQ.body.code)
+    message: "User-supplied code evaluated server-side — remote code execution [CWE-94]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-94"]
+      category: security
+      tags: [devtools, rce, eval]
+
+  - id: devtools-dockerfile-run-curl-pipe-bash
+    pattern-regex: 'RUN\s+curl\s+[^\|]+\|\s*(bash|sh|python)'
+    message: "Dockerfile fetches and pipes to shell — supply chain attack surface [CWE-494]"
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-494"]
+      category: security
+      tags: [devtools, docker, supply-chain]
+
+  - id: devtools-npm-install-latest
+    pattern-regex: '"[^"]+"\s*:\s*"\*"'
+    message: "npm dependency pinned to wildcard version — unexpected breaking changes or malicious updates [CWE-1104]"
+    languages: [generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-1104"]
+      category: security
+      tags: [devtools, supply-chain, npm]
+
+  - id: devtools-vault-token-hardcoded
+    pattern-regex: 'hvs\.[0-9A-Za-z_-]{90,}'
+    message: "HashiCorp Vault service token detected — rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [devtools, vault, secrets]
+
+  - id: devtools-kubernetes-secret-plaintext
+    pattern-regex: 'kind:\s*Secret'
+    message: "Kubernetes Secret manifest — ensure values are base64-encoded and not committed to VCS [CWE-312]"
+    languages: [yaml, generic]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-312"]
+      category: security
+      tags: [devtools, kubernetes, secrets]
+
+  - id: devtools-server-side-template-injection
+    pattern-either:
+      - pattern: render_template_string($REQUEST.args.get("template"))
+      - pattern: env.from_string($REQUEST.form.get("tmpl")).render()
+      - pattern: Handlebars.compile($REQ.body.template)($DATA)
+    message: "User input passed to template engine — Server-Side Template Injection (SSTI) [CWE-94]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-94"]
+      category: security
+      tags: [devtools, ssti, rce]

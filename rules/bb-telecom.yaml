@@ -1,0 +1,255 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # TELECOMMUNICATIONS
+  # Target examples: AT&T, Verizon, T-Mobile, Vodafone,
+  #                  Twilio, Bandwidth, Vonage, Telnyx,
+  #                  RingCentral, Zoom Phone, 8x8
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & API Keys ───────────────────────────────────────────
+
+  - id: telecom-twilio-hardcoded-credentials
+    pattern-either:
+      - pattern: client = Client("$ACCOUNT_SID", "$AUTH_TOKEN")
+      - pattern: TwilioRestClient("$SID", "$TOKEN")
+    message: "Twilio credentials hardcoded in source — enables SMS/call billing fraud, rotate immediately [CWE-798]"
+    languages: [python, javascript, typescript, go, ruby]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [telecom, twilio, secrets]
+
+  - id: telecom-vonage-api-key
+    pattern-regex: 'VONAGE_API_(KEY|SECRET)\s*[=:]\s*["\x27][a-zA-Z0-9]{8,}'
+    message: "Vonage (Nexmo) API key or secret detected — enables SMS/voice charges on your account [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [telecom, vonage, secrets]
+
+  - id: telecom-bandwidth-api-token
+    pattern-regex: "BANDWIDTH_(API_TOKEN|API_SECRET|ACCOUNT_ID)\\s*[=:]\\s*[\"'][^\\s\"']{10,}"
+    message: "Bandwidth.com API credentials detected — enables phone number provisioning and SMS [CWE-798]" 
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [telecom, bandwidth, secrets]
+
+  # ── Phone Number Enumeration ─────────────────────────────────────
+
+  - id: telecom-phone-number-enumeration
+    pattern-either:
+      - pattern: User.objects.filter(phone=$REQUEST.args.get("phone"))
+      - pattern: "User.findOne({ phone: req.query.phone })"
+      - pattern: Account.objects.filter(msisdn=$REQUEST.args.get("number"))
+    message: "Phone number lookup endpoint — distinct responses expose registered vs unregistered numbers [CWE-204]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-204"]
+      category: security
+      tags: [telecom, enumeration, phone-number]
+
+  - id: telecom-phone-in-url
+    pattern-either:
+      - pattern: f"/verify?phone={$PHONE_NUMBER}"
+      - pattern: f"/sms/send?to={$PHONE}&message={$MSG}"
+      - pattern: "`/account?phone=${phoneNumber}`"
+    message: "Phone number placed in URL query string — logged in access logs and proxy history [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [telecom, pii, phone-number, information-disclosure]
+
+  # ── OTP / Verification ───────────────────────────────────────────
+
+  - id: telecom-otp-brute-forceable
+    pattern-either:
+      - pattern: |
+          @app.route("/verify-otp", methods=["POST"])
+          def verify_otp():
+              otp = request.json.get("otp")
+              if otp == session.get("otp"):
+      - pattern: |
+          router.post('/verify-otp', async (req, res) => {
+              const { otp } = req.body
+              if (otp === session.otp) {
+    message: "OTP verification endpoint without rate limiting — 6-digit OTP brutable in ~1M attempts [CWE-307]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [telecom, otp, brute-force, sms]
+
+  - id: telecom-otp-weak-generation
+    pattern-either:
+      - pattern: otp = str(random.randint(100000, 999999))
+      - pattern: otp = str(random.randint(1000, 9999))
+      - pattern: "const otp = Math.floor(100000 + Math.random() * 900000).toString()"
+    message: "OTP generated with non-cryptographic RNG — predictable token generation [CWE-338]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-338"]
+      category: security
+      tags: [telecom, otp, weak-rng]
+
+  - id: telecom-otp-no-expiry
+    pattern-either:
+      - pattern: |
+          otp = generate_otp()
+          session["otp"] = otp
+          send_sms($PHONE, otp)
+      - pattern: |
+          const otp = generateOtp()
+          req.session.otp = otp
+          await sendSms(phone, otp)
+    message: "OTP stored without expiry timestamp — stale OTPs remain valid indefinitely [CWE-613]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-613"]
+      category: security
+      tags: [telecom, otp, expiry, session]
+
+  # ── SMS / Messaging API Abuse ────────────────────────────────────
+
+  - id: telecom-sms-recipient-from-user
+    pattern-either:
+      - pattern: |
+          to = request.json.get("phone")
+          message = request.json.get("message")
+          send_sms(to, message)
+      - pattern: |
+          const { phone, message } = req.body
+          await sendSms(phone, message)
+    message: "SMS recipient and message from user request without allowlist — SMS bombing/spoofing at your cost [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [telecom, sms, abuse, rate-limit]
+
+  - id: telecom-sms-no-rate-limit
+    pattern-either:
+      - pattern: |
+          @app.route("/send-verification", methods=["POST"])
+          def send_verification():
+              phone = request.json.get("phone")
+              send_sms(phone, generate_otp())
+      - pattern: |
+          router.post('/send-verification', async (req, res) => {
+              const { phone } = req.body
+              await sendSms(phone, generateOtp())
+          })
+    message: "SMS sending endpoint without rate limiting — SMS flood/bombing against any phone number [CWE-307]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-307"]
+      category: security
+      tags: [telecom, sms, rate-limit, flood]
+
+  # ── VoIP / Call Routing ──────────────────────────────────────────
+
+  - id: telecom-call-recording-no-consent
+    pattern-either:
+      - pattern: call.record(action="/handle-recording")
+      - pattern: "client.calls.create({ record: true, to, from })"
+    message: "Call recording enabled without verifying consent flag — wiretapping law compliance risk [CWE-359]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-359"]
+      category: security
+      tags: [telecom, call-recording, privacy, compliance]
+
+  - id: telecom-twiml-injection
+    pattern-either:
+      - pattern: |
+          response.say($REQUEST.args.get("message"))
+      - pattern: |
+          twiml.say(req.query.message)
+    message: "User input injected into TwiML response — TwiML injection for call redirection or phishing [CWE-79]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-79"]
+      category: security
+      tags: [telecom, twiml, injection]
+
+  - id: telecom-webhook-phone-not-validated
+    pattern-either:
+      - pattern: |
+          @app.route("/incoming-call")
+          def handle_call():
+              from_number = request.form.get("From")
+      - pattern: |
+          router.post('/incoming-call', (req, res) => {
+              const fromNumber = req.body.From
+    message: "Incoming call/SMS webhook does not validate Twilio signature — forged webhook events accepted [CWE-345]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [telecom, webhook, twilio, signature-validation]
+
+  # ── Number Provisioning / Management ────────────────────────────
+
+  - id: telecom-phone-number-idor
+    pattern-either:
+      - pattern: PhoneNumber.objects.get(id=$REQUEST.args.get("number_id"))
+      - pattern: "PhoneNumber.findById(req.params.numberId)"
+    message: "Phone number record fetched by user-supplied ID without ownership check — IDOR [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [telecom, idor, phone-number]
+
+  - id: telecom-call-log-idor
+    pattern-either:
+      - pattern: CallLog.objects.filter(account_id=$REQUEST.args.get("account_id"))
+      - pattern: "CallLog.find({ accountId: req.query.accountId })"
+    message: "Call log fetched by user-supplied account ID without session authorization — IDOR on billing data [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [telecom, idor, call-log]
+
+  # ── SIM / Account Takeover ───────────────────────────────────────
+
+  - id: telecom-account-takeover-phone-only
+    pattern-either:
+      - pattern: |
+          phone = request.json.get("phone")
+          user = User.objects.get(phone=phone)
+          reset_password($USER)
+      - pattern: |
+          const { phone } = req.body
+          const user = await User.findOne({ phone })
+          await resetPassword(user)
+    message: "Account password reset triggered by phone number alone — SIM swap leads to full account takeover [CWE-308]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-308"]
+      category: security
+      tags: [telecom, sim-swap, account-takeover]

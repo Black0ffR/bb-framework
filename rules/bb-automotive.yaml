@@ -1,0 +1,244 @@
+rules:
+
+  # ═══════════════════════════════════════════════════════════════
+  # AUTOMOTIVE / CONNECTED VEHICLES / TELEMATICS
+  # Target examples: Tesla, GM (OnStar), Ford (FordPass),
+  #                  BMW ConnectedDrive, Mercedes me connect,
+  #                  Stellantis, Volkswagen, Rivian, Lucid,
+  #                  Bosch Mobility, Continental, Harman
+  # ═══════════════════════════════════════════════════════════════
+
+  # ── Secrets & Tokens ─────────────────────────────────────────────
+
+  - id: auto-telematics-api-key-hardcoded
+    pattern-either:
+      - pattern: TELEMATICS_API_KEY = "$VALUE"
+      - pattern: VEHICLE_API_SECRET = "$VALUE"
+      - pattern: "const telematicsApiKey = '$VALUE'"
+    message: "Telematics API key hardcoded — enables unauthorized vehicle data access or remote commands [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      tags: [automotive, telematics, secrets]
+
+  - id: auto-onstar-credentials
+    pattern-regex: "(ONSTAR|GM_API|FORD_PASS|BMW_API|MERCEDES_API)_(KEY|SECRET|TOKEN)\\s*[=:]\\s*[\"\\x27][^\\s\"\\x27]{10,}" 
+    message: "Connected car API credentials detected — rotate immediately, enables vehicle command API access [CWE-798]"
+    languages: [python, javascript, typescript, go, generic]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-798"]
+      category: security
+      confidence: high
+      tags: [automotive, connected-car, secrets]
+
+  # ── VIN / Vehicle Enumeration ────────────────────────────────────
+
+  - id: auto-vin-enumeration
+    pattern-either:
+      - pattern: Vehicle.objects.get(vin=$REQUEST.args.get("vin"))
+      - pattern: "Vehicle.findOne({ vin: req.query.vin })"
+      - pattern: Vehicle.objects.get(vin=$REQUEST.json().get("vin"))
+    message: "Vehicle fetched by VIN from user input without ownership check — VIN enumeration for any vehicle [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [automotive, vin, idor, enumeration]
+
+  - id: auto-license-plate-lookup
+    pattern-either:
+      - pattern: Vehicle.objects.filter(plate=$REQUEST.args.get("plate"))
+      - pattern: "Vehicle.find({ licensePlate: req.query.plate })"
+    message: "License plate lookup without ownership or authorization check — vehicle owner data exposure [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [automotive, license-plate, idor, pii]
+
+  # ── Remote Commands ──────────────────────────────────────────────
+
+  - id: auto-remote-unlock-no-mfa
+    pattern-either:
+      - pattern: |
+          @app.route("/vehicle/<vin>/unlock", methods=["POST"])
+          def unlock_vehicle($VIN):
+              send_unlock_command($VIN)
+      - pattern: |
+          router.post('/vehicle/:vin/unlock', async (req, res) => {
+              await sendUnlockCommand(req.params.vin)
+          })
+    message: "Remote vehicle unlock command sent without MFA/re-authentication step [CWE-308]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-308"]
+      category: security
+      tags: [automotive, remote-command, unlock, mfa]
+
+  - id: auto-remote-start-no-owner-check
+    pattern-either:
+      - pattern: |
+          vin = request.json.get("vin")
+          send_remote_start($VIN)
+      - pattern: |
+          const { vin } = req.body
+          await sendRemoteStart(vin)
+    message: "Remote start command issued with VIN from request body — no ownership verification, control of any vehicle [CWE-284]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-284"]
+      category: security
+      tags: [automotive, remote-command, remote-start, idor]
+
+  - id: auto-vehicle-command-injection
+    pattern-either:
+      - pattern: |
+          command = request.json.get("command")
+          vehicle_api.send($VIN, command)
+      - pattern: |
+          const command = req.body.command
+          await vehicleApi.send(vin, command)
+    message: "Vehicle command sourced from user request body without allowlist validation — arbitrary command injection [CWE-20]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-20"]
+      category: security
+      tags: [automotive, command-injection, remote-command]
+
+  # ── Location / GPS Data ──────────────────────────────────────────
+
+  - id: auto-location-history-idor
+    pattern-either:
+      - pattern: LocationHistory.objects.filter(vehicle_id=$REQUEST.args.get("vehicle_id"))
+      - pattern: "LocationHistory.find({ vehicleId: req.query.vehicleId })"
+    message: "Vehicle location history fetched by user-supplied ID without ownership verification — vehicle tracking [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [automotive, location, idor, privacy]
+
+  - id: auto-live-location-unauthenticated
+    pattern-either:
+      - pattern: |
+          @app.route("/vehicle/<vin>/location")
+          def get_location($VIN):
+              return get_vehicle_location($VIN)
+      - pattern: "router.get('/vehicle/:vin/location', (req, res) => { getVehicleLocation(req.params.vin) })"
+    message: "Live vehicle location endpoint accessible without authentication — real-time vehicle tracking [CWE-306]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-306"]
+      category: security
+      tags: [automotive, location, authentication, privacy]
+
+  - id: auto-home-address-in-telematics
+    pattern-either:
+      - pattern: 'return jsonify({"home": $USER.home_address, "work": $USER.work_address})'
+      - pattern: "res.json({ home: user.homeAddress, work: user.workAddress })"
+    message: "Home and work address exposed in telematics API response — physical location privacy risk [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [automotive, pii, home-address, privacy]
+
+  # ── OTA / Firmware Updates ───────────────────────────────────────
+
+  - id: auto-ota-url-from-server-response
+    pattern-either:
+      - pattern: |
+          update_url = response.json().get("update_url")
+          download_update(update_url)
+      - pattern: |
+          const updateUrl = response.data.updateUrl
+          await downloadUpdate(updateUrl)
+    message: "OTA update URL sourced from server response without integrity pinning — DNS/MITM redirect to malicious firmware [CWE-494]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-494"]
+      category: security
+      tags: [automotive, ota, firmware, supply-chain]
+
+  - id: auto-firmware-no-signature-verify
+    pattern-either:
+      - pattern: |
+          firmware_data = download_file($URL)
+          flash_ecu($ECU_ID, firmware_data)
+      - pattern: |
+          const firmwareData = await downloadFile(url)
+          await flashEcu(ecuId, firmwareData)
+    message: "Firmware downloaded and flashed without cryptographic signature verification [CWE-345]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-345"]
+      category: security
+      tags: [automotive, firmware, ota, integrity]
+
+  # ── Charging / EV Specific ───────────────────────────────────────
+
+  - id: auto-charging-session-idor
+    pattern-either:
+      - pattern: ChargingSession.objects.get(id=$REQUEST.args.get("session_id"))
+      - pattern: "ChargingSession.findById(req.params.sessionId)"
+    message: "Charging session fetched by user-supplied ID without account ownership check — IDOR on billing [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [automotive, ev, charging, idor]
+
+  - id: auto-charging-stop-no-auth
+    pattern-either:
+      - pattern: |
+          @app.route("/charging/<session_id>/stop", methods=["POST"])
+          def stop_charging($SESSION_ID):
+              stop_charging_session($SESSION_ID)
+      - pattern: "router.post('/charging/:sessionId/stop', async (req, res) => { await stopChargingSession(req.params.sessionId) })"
+    message: "Charging session stop command accessible by session ID without ownership verification [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [automotive, ev, charging, idor]
+
+  # ── Dealer / Fleet API ───────────────────────────────────────────
+
+  - id: auto-fleet-bulk-location
+    pattern-either:
+      - pattern: return jsonify(list(Vehicle.objects.filter(fleet_id=$FLEET_ID).values("vin", "lat", "lon", "owner")))
+      - pattern: "res.json(await Vehicle.find({ fleetId }).select('vin lat lon owner'))"
+    message: "Fleet location query returns owner data in bulk — stalking/targeting of vehicle owners [CWE-200]"
+    languages: [python, javascript, typescript]
+    severity: WARNING
+    metadata:
+      cwe: ["CWE-200"]
+      category: security
+      tags: [automotive, fleet, location, pii]
+
+  - id: auto-dealer-api-customer-data
+    pattern-either:
+      - pattern: Customer.objects.filter(dealer_id=$REQUEST.args.get("dealer_id")).values()
+      - pattern: "Customer.find({ dealerId: req.query.dealerId })"
+    message: "Customer data fetched by user-supplied dealer ID — horizontal privilege escalation between dealers [CWE-639]"
+    languages: [python, javascript, typescript]
+    severity: ERROR
+    metadata:
+      cwe: ["CWE-639"]
+      category: security
+      tags: [automotive, dealer, idor, pii]
